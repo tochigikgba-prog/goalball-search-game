@@ -11,34 +11,36 @@
 <body>
 
     <main>
-    <!-- 「もどる」：ゲーム中だけ表示される（表示の切り替えは script_v2.js が行う） -->
+    <!-- 「もどる」：ゲーム中や確認画面で表示される -->
     <button id="backButton" class="btn btn-back" style="display:none" onclick="goHome()" aria-label="もどる">もどる</button>
 
     <h1 id="mainHeading" tabindex="-1">ゴールボールサーチゲーム</h1>
 
-    <!-- マイク許可をユーザー操作で促すボタン（iPhone向け） -->
-    <button id="preMicBtn" type="button" class="btn btn-primary" onclick="handlePreMicClick()" aria-label="マイクを許可する">最初にマイクを許可しよう</button>
-
-    <!-- ステータス表示：ゲーム中も見えるように、画面切り替えで隠れる領域の外に置く -->
-    <div id="statusArea" role="status" aria-live="polite" aria-atomic="true">準備ができたらスタート</div>
+    <!-- ステータス表示：画面切り替えで隠れる領域の外に置く -->
+    <div id="statusArea" role="status" aria-live="polite" aria-atomic="true">準備ができたらモードを選んでね。</div>
     <!-- 重要なエラーだけを確実に読み上げるための領域（画面には表示しない） -->
     <div id="alertArea" class="sr-only" role="alert"></div>
 
     <div id="modeSelection">
+        <button class="btn btn-primary" onclick="startHowToPlay()">遊び方</button>
+        <button class="btn" onclick="checkSound()">ヘッドホンの確認（左右の音を確認する）</button>
+        <button class="btn" onclick="startPositionCheck()">音の位置の確認</button>
+        <button class="btn btn-danger" onclick="stopAllSounds()">音を止める</button>
         <button class="btn btn-primary" onclick="startPractice()">練習モード（5問）</button>
         <button class="btn btn-primary" onclick="startChampionship()">選手権モード（無限）</button>
+    </div>
 
-        <hr>
-
-        <button class="btn btn-teal" onclick="startPositionCheck()">音の位置を確かめる</button>
-        <button class="btn" onclick="checkSound()">左右の音を確認する</button>
+    <!-- 遊び方エリア -->
+    <div id="howtoArea" class="hidden">
+        <h2 id="howtoHeading" tabindex="-1">遊び方</h2>
+        <p id="howtoText">ゴールボールの音を聴いて、ボールが向かった位置の番号（0〜9、4.5）を答えるゲームです。声でもボタンでも操作でき、いつでも「もどる」や画面タップで止められます。</p>
         <button class="btn btn-danger" onclick="stopAllSounds()">音を止める</button>
     </div>
 
     <!-- 音の位置を確かめるモード：番号ごとに、その位置から聞こえる音を何度でも聞ける -->
     <div id="positionArea" class="hidden">
-        <h2 id="positionHeading" tabindex="-1">音の位置を確かめる</h2>
-        <p>番号を押すと、その位置から聞こえる音を再生して、番号を読み上げます。</p>
+        <h2 id="positionHeading" tabindex="-1">音の位置の確認</h2>
+        <p id="positionHint">番号を押すか、マイクに向かって番号を言うと、その位置の音を再生して番号を読み上げます（「もどる」で戻れます）。</p>
         <div id="positionButtons" class="keypad" role="group" aria-label="位置の番号">
             <button class="btn" onclick="previewPosition(0)">0</button>
             <button class="btn" onclick="previewPosition(1)">1</button>
@@ -74,7 +76,7 @@
             <button class="btn" onclick="inputAnswer(9)">9</button>
         </div>
         <button class="btn btn-danger" onclick="stopAllSounds()">ゲームを中断して止める</button>
-        <button class="btn btn-blue" onclick="endGame()">終了してスコアを保存</button>
+        <button class="btn" onclick="endGame()">終了してスコアを保存</button>
     </div>
 
     <div id="rankingArea" class="hidden">
@@ -96,11 +98,12 @@
 
     <script src="script_v2.js"></script>
 
-    <!-- 画面切り替え時のフォーカス管理。script_v2.js を変更せずに動くよう、表示の変化を監視する -->
+    <!-- 画面切り替え時のフォーカス管理 -->
     <script>
     (function () {
         var targets = [
             { area: 'modeSelection', heading: 'mainHeading' },
+            { area: 'howtoArea',     heading: 'howtoHeading' },
             { area: 'gameArea',      heading: 'gameHeading' },
             { area: 'rankingArea',   heading: 'resultHeading' },
             { area: 'positionArea',  heading: 'positionHeading' }
@@ -119,7 +122,6 @@
             new MutationObserver(function () {
                 var nowShown = isShown(area);
                 if (nowShown && !wasShown) {
-                    // 表示直後にフォーカスを移す（読み上げが画面切り替えを伝える）
                     setTimeout(function () { heading.focus(); }, 50);
                 }
                 wasShown = nowShown;
