@@ -57,14 +57,8 @@ const whereSounds = [
     "sound/where_5.mp3"
 ];
 
-// 「遊び方」の連番音声リスト（001〜005）
-const howToSounds = [
-    "sound/zunda_rule001.mp3",
-    "sound/zunda_rule002.mp3",
-    "sound/zunda_rule003.mp3",
-    "sound/zunda_rule004.mp3",
-    "sound/zunda_rule005.mp3"
-];
+// 1本にまとめた「遊び方」音声
+const howToRuleSound = "sound/rule.mp3";
 
 function fileIdFor(n) {
     return String(n).replace('.', '');
@@ -190,7 +184,7 @@ function stopAllSounds(announce = true) {
     if (gameMode === "") {
         status.innerText = "音を止めたのだ。モードを選んでね。";
     } else if (gameMode === "howto") {
-        status.innerText = "案内を止めたのだ。「もどる」か、別のモードを選んでね。";
+        status.innerText = "案内を止めたのだ。「もどる」を押すか、声で「もどる」と言ってね。";
     } else if (gameMode === "position") {
         status.innerText = "音を止めたのだ。番号を押すか、番号を言ってね。";
     } else {
@@ -228,23 +222,6 @@ function playSound(file, callback) {
     playAudio(file, callback, callback);
 }
 
-function playSequence(files, onComplete) {
-    const seqToken = playToken;
-    let index = 0;
-
-    function playNext() {
-        if (seqToken !== playToken) return;
-        if (index >= files.length) {
-            if (onComplete) onComplete();
-            return;
-        }
-        const file = files[index++];
-        playAudio(file, playNext, playNext);
-    }
-
-    playNext();
-}
-
 function goHome() {
     stopAllSounds(false);
     gameMode = "";
@@ -272,7 +249,7 @@ function goHome() {
     startTitleListening(0, 100);
 }
 
-// 「遊び方」：zunda_rule001〜005 を順番に再生し、終わったら「もどる」を聞き取る
+// 「遊び方」：sound/rule.mp3 を1本再生し、終わったら「もどる」を聞き取る
 function startHowToPlay() {
     stopAllSounds(false);
     gameMode = "howto";
@@ -286,7 +263,7 @@ function startHowToPlay() {
     const status = document.getElementById("statusArea");
     if (status) status.innerText = "遊び方を案内中...（画面タップで停止）";
 
-    playSequence(howToSounds, () => {
+    playSound(howToRuleSound, () => {
         if (gameMode !== "howto") return;
         if (status) status.innerText = "遊び方の案内が終わったのだ。「もどる」と言うと戻れるよ。";
         startHowToListening(0, 100);
