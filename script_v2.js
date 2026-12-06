@@ -30,8 +30,11 @@ const NAME_MAX_LENGTH = 20;
 
 let playToken = 0;            // 音声再生の世代番号。止められた古い再生のコールバックを無効にする
 let positionListenToken = 0;  // 「音の位置の確認」モードで音声認識を再開するための世代番号
+let howtoListenToken = 0;     // 「遊び方」画面で「もどる」を聞き取るための世代番号
+let titleListenToken = 0;     // タイトル画面でモード等を聞き取るための世代番号
 let answerLocked = true;      // 回答受付中でないとき true
 let scoreSubmitted = false;   // スコアの二重送信を防ぐ
+let greetingStarted = false;  // 挨拶＋「ゴールボール」確認を開始したか
 
 // iOS Safariで新しい Audio オブジェクトを作り続けないよう1つを使い回す
 let sfxAudioEl = null;
@@ -169,6 +172,8 @@ function setupGlobalControls() {
 function stopAllSounds(announce = true) {
     playToken++;
     positionListenToken++;
+    howtoListenToken++;
+    titleListenToken++;
     if (currentAudio) {
         currentAudio.pause();
         currentAudio.currentTime = 0;
@@ -223,7 +228,6 @@ function playSound(file, callback) {
     playAudio(file, callback, callback);
 }
 
-// 音声リストを順番に再生する
 function playSequence(files, onComplete) {
     const seqToken = playToken;
     let index = 0;
@@ -265,9 +269,10 @@ function goHome() {
 
     const status = document.getElementById("statusArea");
     if (status) status.innerText = "タイトルに戻ったのだ。モードを選んでね。";
+    startTitleListening(0, 100);
 }
 
-// 「遊び方」：zunda_rule001〜005 を順番に再生
+// 「遊び方」：zunda_rule001〜005 を順番に再生し、終わったら「もどる」を聞き取る
 function startHowToPlay() {
     stopAllSounds(false);
     gameMode = "howto";
@@ -283,7 +288,8 @@ function startHowToPlay() {
 
     playSequence(howToSounds, () => {
         if (gameMode !== "howto") return;
-        if (status) status.innerText = "遊び方の案内が終わったのだ。「もどる」で戻れるよ。";
+        if (status) status.innerText = "遊び方の案内が終わったのだ。「もどる」と言うと戻れるよ。";
+        startHowToListening(0, 100);
     });
 }
 
@@ -340,6 +346,7 @@ function checkSound() {
     if (status) status.innerText = "ずんだもんが左右を確認中...（画面タップで停止）";
     playSound("sound/zunda_check.mp3", () => {
         if (status) status.innerText = "準備ができたらモードを選んでね";
+        if (gameMode === "") startTitleListening(0, 100);
     });
 }
 
@@ -470,6 +477,7 @@ async function requestMicrophoneAccess() {
     try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         stream.getTracks().forEach(track => track.stop());
+        localStorage.setItem('micAllowed', '1');
         return true;
     } catch (err) {
         console.warn('Microphone permission denied', err);
@@ -478,6 +486,288 @@ async function requestMicrophoneAccess() {
         if (hint) hint.innerText = 'マイクを許可できない場合、ボタンで答えてね。';
         return false;
     }
+}
+
+// 「ゴールボール」と言ってもらう確認（挨拶音声のあとに動く）
+function listenForGreetingConfirmation() {
+    const status = document.getElementById('statusArea');
+
+    function finishGreeting() {
+        if (gameMode !== "") return;
+        if (status) status.innerText = '声でもボタンでもモードを選べるのだ。「練習」や「遊び方」と言ってみてね。';
+        startTitleListening(0, 100);
+    }
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+        finishGreeting();
+        return;
+    }
+
+    if (status) status.innerText = '「ゴールボール」と言ってみてね！';
+
+    let handled = false;
+    const recognition = new SpeechRecognition();
+    recognition.lang = 'ja-JP';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 5;
+
+    const timeoutId = setTimeout(() => {
+        if (handled) return;
+        handled = true;
+        try { recognition.abort(); } catch (e) { /* ignore */ }
+        playSound('sound/standby_ng.wav', finishGreeting);
+    }, 6000);
+
+    recognition.onresult = (event) => {
+        if (handled) return;
+        handled = true;
+        clearTimeout(timeoutId);
+        const results = event.results[0];
+        let matched = false;
+        for (let i = 0; i < results.length; i++) {
+            const t = (results[i].transcript || '').replace(/\s+/g, '');
+            if (/ゴールボール|ごうるぼうる|ごーるぼーる/.test(t)) {
+                matched = true;
+                break;
+            }
+        }
+        playSound(matched ? 'sound/standby_ok.wav' : 'sound/standby_ng.wav', finishGreeting);
+    };
+
+    recognition.onerror = (e) => {
+        if (handled) return;
+        handled = true;
+        clearTimeout(timeoutId);
+        console.warn('greeting recognition error', e);
+        playSound('sound/standby_ng.wav', finishGreeting);
+    };
+
+    recognition.onend = () => {
+        if (!handled) {
+            handled = true;
+            clearTimeout(timeoutId);
+            playSound('sound/standby_ng.wav', finishGreeting);
+        }
+    };
+
+    try {
+        recognition.start();
+        activeRecognition = recognition;
+    } catch (e) {
+        console.warn('greeting recognition start error', e);
+        if (!handled) {
+            handled = true;
+            clearTimeout(timeoutId);
+            finishGreeting();
+        }
+    }
+}
+
+// 挨拶音声（「ゴールボール」と言ってみよう）を再生して確認につなぐ
+function startInitialGreetingAndMic() {
+    if (greetingStarted || gameMode !== "") return;
+    greetingStarted = true;
+
+    playAudio('sound/zundamon_greeting_goalball.mp3', listenForGreetingConfirmation, () => {
+        playAudio('sound/zundamon_greeting_goalball.wav', listenForGreetingConfirmation, () => {
+            try {
+                const msg = new SpeechSynthesisUtterance('ずんだもんなのだ。声で合図してくれたら遊べるのだ。まずはゴールボールと言ってみるのだ。');
+                msg.lang = 'ja-JP';
+                msg.onend = listenForGreetingConfirmation;
+                msg.onerror = listenForGreetingConfirmation;
+                window.speechSynthesis.cancel();
+                window.speechSynthesis.speak(msg);
+            } catch (e) {
+                listenForGreetingConfirmation();
+            }
+        });
+    });
+}
+
+// タイトル画面で声からモード等を起動する
+function handleTitleVoiceCommand(transcript) {
+    const t = (transcript || "").replace(/\s+/g, "");
+    if (!t) return false;
+
+    if (/遊び方|あそびかた|ルール/.test(t)) {
+        startHowToPlay();
+        return true;
+    }
+    if (/ヘッドホン|左右|音の確認|確認/.test(t) && !/位置/.test(t)) {
+        checkSound();
+        return true;
+    }
+    if (/位置|いち|確かめる|たしかめる/.test(t)) {
+        startPositionCheck();
+        return true;
+    }
+    if (/止める|とめる|ストップ/.test(t)) {
+        stopAllSounds();
+        return true;
+    }
+    if (/練習|れんしゅう/.test(t)) {
+        startPractice();
+        return true;
+    }
+    if (/選手権|せんしゅけん|本番|ほんばん/.test(t)) {
+        startChampionship();
+        return true;
+    }
+    return false;
+}
+
+// タイトル画面の音声聞き取り
+async function startTitleListening(retryCount = 0, delayMs = 200) {
+    if (gameMode !== "" || currentAudio !== null) return;
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) return;
+
+    if (activeRecognition) {
+        const prev = activeRecognition;
+        activeRecognition = null;
+        try { prev.abort(); } catch (e) { /* ignore */ }
+    }
+
+    const listenId = ++titleListenToken;
+    const startPlayToken = playToken;
+    const isStale = () =>
+        listenId !== titleListenToken ||
+        startPlayToken !== playToken ||
+        gameMode !== "" ||
+        currentAudio !== null;
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = "ja-JP";
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 5;
+
+    let gotResult = false;
+
+    const retryOrWait = () => {
+        if (isStale() || retryCount >= 10) return;
+        setTimeout(() => {
+            if (!isStale()) startTitleListening(retryCount + 1, ECHO_GUARD_MS);
+        }, 500);
+    };
+
+    recognition.onresult = (event) => {
+        if (isStale()) return;
+        gotResult = true;
+        const results = event.results[0];
+        for (let i = 0; i < results.length; i++) {
+            const alt = results[i].transcript || "";
+            if (handleTitleVoiceCommand(alt)) {
+                return;
+            }
+        }
+        retryOrWait();
+    };
+
+    recognition.onerror = (e) => {
+        if (e.error === "aborted") return;
+        gotResult = true;
+        if (isStale()) return;
+        const blocked = e.error === "not-allowed" || e.error === "service-not-allowed" || e.error === "denied";
+        if (!blocked) retryOrWait();
+    };
+
+    recognition.onend = () => {
+        const wasActive = activeRecognition === recognition;
+        if (wasActive) activeRecognition = null;
+        if (wasActive && !gotResult && !isStale()) {
+            gotResult = true;
+            retryOrWait();
+        }
+    };
+
+    setTimeout(() => {
+        if (isStale()) return;
+        try {
+            recognition.start();
+            activeRecognition = recognition;
+        } catch (e) {
+            console.warn("title recognition start error", e);
+        }
+    }, delayMs);
+}
+
+// 「遊び方」画面で「もどる」を聞き取る
+async function startHowToListening(retryCount = 0, delayMs = ECHO_GUARD_MS) {
+    if (gameMode !== "howto" || currentAudio !== null) return;
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) return;
+
+    if (activeRecognition) {
+        const prev = activeRecognition;
+        activeRecognition = null;
+        try { prev.abort(); } catch (e) { /* ignore */ }
+    }
+
+    const listenId = ++howtoListenToken;
+    const startPlayToken = playToken;
+    const isStale = () =>
+        listenId !== howtoListenToken ||
+        startPlayToken !== playToken ||
+        gameMode !== "howto" ||
+        currentAudio !== null;
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = "ja-JP";
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 5;
+
+    let gotResult = false;
+
+    const retryOrWait = () => {
+        if (isStale() || retryCount >= 8) return;
+        setTimeout(() => {
+            if (!isStale()) startHowToListening(retryCount + 1, ECHO_GUARD_MS);
+        }, 500);
+    };
+
+    recognition.onresult = (event) => {
+        if (isStale()) return;
+        gotResult = true;
+        const results = event.results[0];
+        for (let i = 0; i < results.length; i++) {
+            const altNorm = (results[i].transcript || "").replace(/\s+/g, "");
+            if (/もどる|戻る|もどって|戻って/.test(altNorm)) {
+                goHome();
+                return;
+            }
+        }
+        retryOrWait();
+    };
+
+    recognition.onerror = (e) => {
+        if (e.error === "aborted") return;
+        gotResult = true;
+        if (isStale()) return;
+        const blocked = e.error === "not-allowed" || e.error === "service-not-allowed" || e.error === "denied";
+        if (!blocked) retryOrWait();
+    };
+
+    recognition.onend = () => {
+        const wasActive = activeRecognition === recognition;
+        if (wasActive) activeRecognition = null;
+        if (wasActive && !gotResult && !isStale()) {
+            gotResult = true;
+            retryOrWait();
+        }
+    };
+
+    setTimeout(() => {
+        if (isStale()) return;
+        try {
+            recognition.start();
+            activeRecognition = recognition;
+        } catch (e) {
+            console.warn("howto recognition start error", e);
+        }
+    }, delayMs);
 }
 
 async function startAnswerListening(retryCount = 0) {
@@ -1002,4 +1292,21 @@ function testFirestoreConnection() {
 window.addEventListener('load', () => {
     setupGlobalControls();
     testFirestoreConnection();
+
+    // ページ開いた直後に挨拶音声＋音声聞き取りを試みる
+    startInitialGreetingAndMic();
+    startTitleListening(0, 300);
+
+    // ブラウザ側の自動再生制限で止まった場合でも、最初の画面タップ/キー操作で確実に動かす
+    const kickOffOnFirstAction = () => {
+        if (gameMode === "" && !greetingStarted && !currentAudio) {
+            startInitialGreetingAndMic();
+        } else if (gameMode === "" && !activeRecognition && !currentAudio) {
+            startTitleListening(0, 50);
+        }
+        document.removeEventListener('pointerdown', kickOffOnFirstAction);
+        window.removeEventListener('keydown', kickOffOnFirstAction);
+    };
+    document.addEventListener('pointerdown', kickOffOnFirstAction, { passive: true });
+    window.addEventListener('keydown', kickOffOnFirstAction);
 });
