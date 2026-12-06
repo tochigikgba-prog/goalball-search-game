@@ -17,15 +17,21 @@ window.addEventListener('unhandledrejection', (ev) => {
     console.error('Unhandled rejection', ev);
 });
 let score = 0;
-let practiceCount = 0;   
-let practiceCorrect = 0; 
+let practiceCount = 0;
+let practiceCorrect = 0;
 let currentCorrectAnswer = null;
-let gameMode = ""; 
-let currentAudio = null; // 現在再生中の音声を保持
+let gameMode = "";
+let currentAudio = null;      // 現在再生中の音声を保持
 let activeRecognition = null; // 音声認識を停止するための参照
-let rankingsUnsub = null; // リアルタイム購読の解除関数
-let lastAudioEndedAt = 0; // 直前の音声再生が終わった時刻（エコー誤認識対策）
-const ECHO_GUARD_MS = 500; // 音声終了直後、この時間内の認識結果は誤認識とみなして無視する
+let rankingsUnsub = null;     // リアルタイム購読の解除関数
+let lastAudioEndedAt = 0;     // 直前の音声再生が終わった時刻（エコー誤認識対策）
+const ECHO_GUARD_MS = 500;    // 音声終了直後、この時間内の認識結果は誤認識とみなして無視する
+const NAME_MAX_LENGTH = 20;   // ランキングに登録できる名前の最大文字数
+
+let playToken = 0;            // 音声再生の世代番号。止められた古い再生のコールバックを無効にする
+let answerLocked = true;      // 回答受付中でないとき true（二重回答・古いマイクの暴発を防ぐ）
+let scoreSubmitted = false;   // スコアの二重送信を防ぐ
+let preMicRunning = false;    // 最初のマイク確認の二重起動を防ぐ
 
 // iOS Safariは「新しいAudioオブジェクトを作り続ける」と一定数を超えたところで
 // 再生がエラーも出さず静かに失敗することがある（既知の制限）。
@@ -55,6 +61,30 @@ function fileIdFor(n) {
     return String(n).replace('.', '');
 }
 
+// HTMLに埋め込む文字列を安全にする（ランキングの名前は誰でも書き込めるため必須）
+function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+}
+
+// 重要なエラーを画面表示＋スクリーンリーダーにも確実に伝える
+function alertUser(msg) {
+    const status = document.getElementById('statusArea');
+    if (status) status.innerText = msg;
+    const alertEl = document.getElementById('alertArea');
+    if (alertEl) {
+        alertEl.innerText = '';
+        setTimeout(() => { alertEl.innerText = msg; }, 50);
+    }
+}
+
+// ゲーム中は、スクリーンリーダーの読み上げが出題音声に重ならないようにする
+function setStatusLive(on) {
+    const s = document.getElementById('statusArea');
+    if (s) s.setAttribute('aria-live', on ? 'polite' : 'off');
+}
+
 // 音声テキストを正規化して数字に変換する（成功->number, 失敗->null）
 function normalizeJapaneseNums(s) {
     if (!s) return '';
@@ -76,10 +106,19 @@ function normalizeJapaneseNums(s) {
 
 function parseSpokenNumber(transcript) {
     if (!transcript) return null;
-    let normalized = transcript.replace(/\s+/g, '');
+    let normalized = transcript.replace(/[\s、。，,！!？?ー〜～]+/g, '');
+    // 「えーと」「ごばん」「よんです」など、数字の前後につく言葉を取り除く
+    normalized = normalized
+        .replace(/^(えっと|ええと|えーと|えと|あのー|あの|うーん|うん|そうだなあ|たぶん|多分)/, '')
+        .replace(/(ばんです|番です|ばん|番|です|だと思う|かな|かも|だ)$/, '');
     normalized = normalizeJapaneseNums(normalized);
-    normalized = normalized.replace(/[点てんテン]/g, '.');
-    let cleaned = normalized.replace(/[^0-9.]/g, '');
+    // 「てん」は2文字なので、文字クラス [点てんテン] ではなく選択肢として書く
+    // （文字クラスだと「4てん5」が「4..5」になり、4.5 が 4 と読まれてしまう）
+    normalized = normalized.replace(/点|てん|テン/g, '.');
+    // 数字と小数点だけになった場合にだけ答えとして扱う。
+    // 無関係な発話の中の「に」「ご」などを数字と誤認識しないため。
+    if (!/^\d+(\.\d+)?$/.test(normalized)) return null;
+    let cleaned = normalized;
     let num = parseFloat(cleaned);
     if ((isNaN(num) || Number.isInteger(num)) && currentCorrectAnswer != null) {
         const expectedFileId = fileIdFor(currentCorrectAnswer);
@@ -106,7 +145,7 @@ firebase.initializeApp(firebaseConfig);
 const db = firebase.firestore();
 
 // ==========================================
-// 2. アクセシビリティ・スマホ操作強化（新機能なのだ！）
+// 2. アクセシビリティ・スマホ操作強化
 // ==========================================
 
 function setupGlobalControls() {
@@ -135,25 +174,67 @@ function setupGlobalControls() {
 // 3. モード開始・再生コントロール
 // ==========================================
 
-function stopAllSounds() {
+// announce=false のときはメッセージを書き換えない（内部の音声切り替え用）
+// ボタンの onclick="stopAllSounds()" は引数なしなので announce=true になる
+function stopAllSounds(announce = true) {
+    playToken++; // 止められた再生のコールバックを無効にする
     if (currentAudio) {
         currentAudio.pause();
         currentAudio.currentTime = 0;
         currentAudio = null;
     }
     if (activeRecognition) {
-        activeRecognition.abort();
-        activeRecognition = null;
+        const r = activeRecognition;
+        activeRecognition = null; // 先に外しておく（onendで「意図的に止めた」と判別するため）
+        try { r.abort(); } catch (e) { /* ignore */ }
     }
+    if (!announce) return;
     const status = document.getElementById("statusArea");
-    if (status && gameMode === "") {
+    if (!status) return;
+    if (gameMode === "") {
         status.innerText = "音を止めたのだ。モードを選んでね。";
+    } else {
+        status.innerText = "音を止めたのだ。「もどる」か「終了してスコアを保存」を選んでね。";
     }
 }
 
+// 音声を1つ再生する共通関数
+// onEnded: 最後まで再生できたとき / onFail: 再生に失敗したとき
+// 途中で止められた(stopAllSoundsや別の再生に切り替わった)場合はどちらも呼ばない
+function playAudio(src, onEnded, onFail) {
+    stopAllSounds(false);
+    const token = ++playToken;
+    const audioEl = getSfxAudioEl();
+    audioEl.onended = null;
+    audioEl.pause();
+    audioEl.currentTime = 0;
+    audioEl.src = src;
+    currentAudio = audioEl;
+    audioEl.play().then(() => {
+        if (token !== playToken) return;
+        audioEl.onended = () => {
+            if (token !== playToken) return;
+            if (currentAudio === audioEl) currentAudio = null;
+            lastAudioEndedAt = Date.now();
+            if (onEnded) onEnded();
+        };
+    }).catch(err => {
+        if (token !== playToken) return; // 止められたことによるエラーは無視する
+        console.warn('再生エラー:', src, err);
+        if (currentAudio === audioEl) currentAudio = null;
+        lastAudioEndedAt = Date.now();
+        if (onFail) onFail(err);
+    });
+}
+
+function playSound(file, callback) {
+    playAudio(file, callback, callback);
+}
+
 function goHome() {
-    stopAllSounds();
+    stopAllSounds(false);
     gameMode = "";
+    answerLocked = true;
     const mode = document.getElementById("modeSelection");
     const game = document.getElementById("gameArea");
     const ranking = document.getElementById("rankingArea");
@@ -161,6 +242,8 @@ function goHome() {
     if (ranking) ranking.classList.add("hidden");
     if (mode) mode.classList.remove("hidden");
     setAnswerButtonsVisible(false);
+    setBackButtonVisible(false);
+    setStatusLive(true);
     stopRankingRealtime();
     const status = document.getElementById("statusArea");
     if (status) status.innerText = "タイトルに戻ったのだ。モードを選んでね。";
@@ -179,8 +262,9 @@ function setAnswerButtonsVisible(show) {
 }
 
 function inputAnswer(value) {
+    if (answerLocked) return;
     setAnswerButtonsVisible(false);
-    document.getElementById('currentInput').innerText = String(value).includes('.') ? String(value) : String(value);
+    document.getElementById('currentInput').innerText = String(value);
     checkAnswer(value);
 }
 
@@ -205,24 +289,8 @@ function announceBackHintOnce(callback) {
     backHintAnnounced = true;
     console.log('[戻る案内] sound/return.wav の再生を試みます');
 
-    stopAllSounds();
-    const audioEl = getSfxAudioEl();
-    audioEl.onended = null;
-    audioEl.pause();
-    audioEl.currentTime = 0;
-    audioEl.src = 'sound/return.wav';
-    currentAudio = audioEl;
-    audioEl.play().then(() => {
-        console.log('[戻る案内] return.wav 再生開始に成功');
-        audioEl.onended = () => {
-            console.log('[戻る案内] return.wav 再生終了');
-            if (currentAudio === audioEl) currentAudio = null;
-            lastAudioEndedAt = Date.now();
-            callback();
-        };
-    }).catch(err => {
+    playAudio('sound/return.wav', callback, (err) => {
         console.warn('[戻る案内] return.wav の再生に失敗、TTSにフォールバックします:', err);
-        if (currentAudio === audioEl) currentAudio = null;
         if (typeof window.speechSynthesis === 'undefined') {
             console.warn('[戻る案内] このブラウザは音声合成(speechSynthesis)に非対応です');
             callback();
@@ -250,6 +318,7 @@ function startPractice() {
     document.getElementById("modeSelection").classList.add("hidden");
     document.getElementById("gameArea").classList.remove("hidden");
     setBackButtonVisible(true);
+    setStatusLive(false);
     announceBackHintOnce(() => nextQuestion());
 }
 
@@ -259,6 +328,7 @@ function startChampionship() {
     document.getElementById("modeSelection").classList.add("hidden");
     document.getElementById("gameArea").classList.remove("hidden");
     setBackButtonVisible(true);
+    setStatusLive(false);
     announceBackHintOnce(() => {
         playSound("sound/start_pro.mp3", () => {
             nextQuestion();
@@ -271,13 +341,17 @@ function startChampionship() {
 // ==========================================
 
 function nextQuestion() {
+    // 「もどる」や終了のあとに、待ち状態だった処理が動き出さないようにする
+    if (gameMode === "") return;
+
     if (gameMode === "practice" && practiceCount >= 5) {
         finishPractice();
         return;
     }
 
     // 前の問題のマイクが万一残っていた場合に備え、念のため確実に止めておく
-    stopAllSounds();
+    stopAllSounds(false);
+    answerLocked = false;
 
     const randomIndex = Math.floor(Math.random() * ballPositions.length);
     currentCorrectAnswer = ballPositions[randomIndex];
@@ -300,6 +374,10 @@ function nextQuestion() {
 }
 
 function checkAnswer(playerInput) {
+    // 音声とボタンが同時に答えても1回しか採点しない
+    if (answerLocked) return;
+    answerLocked = true;
+
     if (parseFloat(playerInput) === currentCorrectAnswer) {
         if (gameMode === "practice") practiceCorrect++;
         score++;
@@ -332,7 +410,6 @@ function checkAnswer(playerInput) {
 // ==========================================
 
 async function requestMicrophoneAccess() {
-    const status = document.getElementById("statusArea");
     const hint = document.getElementById('answerModeHint');
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         return true;
@@ -344,7 +421,7 @@ async function requestMicrophoneAccess() {
         return true;
     } catch (err) {
         console.warn('Microphone permission denied', err);
-        if (status) status.innerText = "マイクの許可が必要です。ブラウザの設定で許可するか、ボタンで答えてね。";
+        alertUser("マイクの許可が必要です。ブラウザの設定で許可するか、ボタンで答えてね。");
         setAnswerButtonsVisible(true);
         if (hint) hint.innerText = 'マイクを許可できない場合、ボタンで答えてね。';
         return false;
@@ -352,109 +429,132 @@ async function requestMicrophoneAccess() {
 }
 
 async function startAnswerListening(retryCount = 0) {
+    if (gameMode === "" || answerLocked) return;
+
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     const status = document.getElementById("statusArea");
     const hint = document.getElementById('answerModeHint');
     if (!SpeechRecognition) {
-        if (status) status.innerText = "音声認識が利用できません。ボタンで答えてね。";
+        alertUser("音声認識が利用できません。ボタンで答えてね。");
         setAnswerButtonsVisible(true);
         if (hint) hint.innerText = 'ボタンで番号を選択してね！';
         return;
     }
 
+    // この関数が動いている間に別の音声へ切り替わった（回答済み・もどる等）かを判定するための印
+    const startToken = playToken;
+    const isStale = () => startToken !== playToken || gameMode === "" || answerLocked || currentAudio !== null;
+
     if (status) status.innerText = "どこなのだ？（番号を言ってね）";
     if (hint) hint.innerText = '音声かボタンで答えてね！';
 
     const permissionGranted = await requestMicrophoneAccess();
-    if (!permissionGranted) {
-        return;
-    }
+    if (!permissionGranted) return;
+    if (isStale()) return;
 
-    const doRecognition = () => {
-        const recognition = new SpeechRecognition();
-        recognition.lang = 'ja-JP';
-        recognition.interimResults = false;
-        recognition.maxAlternatives = 5;
+    const recognition = new SpeechRecognition();
+    recognition.lang = 'ja-JP';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 5;
 
-        let handled = false;
+    let gotResult = false; // 結果またはエラーを受け取ったか（onendでの二重処理防止）
 
-        // 直前の音声（説明・正解/不正解の声）のスピーカー音をマイクが拾って
-        // 誤認識してしまう「音声フィードバック」を防ぐためのガード
-        const isEchoWindow = () => {
-            return currentAudio !== null || (Date.now() - lastAudioEndedAt) < ECHO_GUARD_MS;
-        };
-
-        recognition.onresult = (event) => {
-            if (isEchoWindow()) {
-                console.warn('エコーの可能性があるため認識結果を無視しました');
-                return;
-            }
-            const results = event.results[0];
-            for (let i = 0; i < results.length; i++) {
-                const alt = results[i].transcript || '';
-                const altNorm = alt.replace(/\s+/g, '');
-                // check for 'もどる' command
-                if (/もどる|戻る/.test(altNorm)) {
-                    handled = true;
-                    goHome();
-                    return;
-                }
-                const num = parseSpokenNumber(alt);
-                if (num !== null) {
-                    handled = true;
-                    document.getElementById("currentInput").innerText = String(num).includes('.') ? String(num) : String(num);
-                    checkAnswer(num);
-                    return;
-                }
-            }
-
-            if (!handled) {
-                if (retryCount < 2) {
-                    if (status) status.innerText = "聞き取れなかったのだ。もう一度試すのだ...";
-                    setTimeout(() => startAnswerListening(retryCount + 1), 700);
-                } else {
-                    if (status) status.innerText = "聞き取れなかったのだ。ボタンで回答するか、もう一度挑戦してね。";
-                    setAnswerButtonsVisible(true);
-                    if (hint) hint.innerText = 'ボタンで番号を選択してね！';
-                    playSound('sound/hint.mp3');
-                }
-            }
-        };
-
-        recognition.onerror = (e) => {
-            if (e.error === 'aborted') {
-                // 次の音声に切り替えるために意図的に止めた時に出るだけなので、正常な動作
-                console.log('[音声認識] 次に進むためマイクを停止しました(正常)');
-                return;
-            }
-            console.error('Recognition error', e);
-            if (currentAudio) return; // 既に次の音声が始まっている＝別の場面に進んでいるので何もしない
-            const blocked = e.error === 'not-allowed' || e.error === 'denied' || e.error === 'not-allowed';
-            if (retryCount < 2 && !blocked) {
-                setTimeout(() => startAnswerListening(retryCount + 1), 700);
-            } else {
-                if (status) status.innerText = blocked
-                    ? "マイクの許可が必要です。ブラウザの設定で許可するか、ボタンで答えてね。"
-                    : "認識エラーが発生したのだ。ボタンで回答するか、マイク設定を確認してね。";
-                setAnswerButtonsVisible(true);
-                if (hint) hint.innerText = 'ボタンで番号を選択してね！';
-            }
-        };
-
-        recognition.onend = () => {
-            activeRecognition = null;
-        };
-
-        // 直前の音声の余韻(エコー)が収まるのを少し待ってからマイクを起動する
-        setTimeout(() => {
-            // 待っている間に別の音声が始まっていたら（既に次に進んでいたら）起動しない
-            if (currentAudio) return;
-            recognition.start();
-            activeRecognition = recognition;
-        }, ECHO_GUARD_MS);
+    // 直前の音声（説明・正解/不正解の声）のスピーカー音をマイクが拾って
+    // 誤認識してしまう「音声フィードバック」を防ぐためのガード
+    const isEchoWindow = () => {
+        return currentAudio !== null || (Date.now() - lastAudioEndedAt) < ECHO_GUARD_MS;
     };
 
-    doRecognition();
+    // 聞き取れなかったとき：2回までやり直し、それでもだめならボタン回答に切り替える
+    const retryOrFallback = () => {
+        if (gameMode === "" || answerLocked || currentAudio) return;
+        if (retryCount < 2) {
+            if (status) status.innerText = "聞き取れなかったのだ。もう一度試すのだ...";
+            setTimeout(() => startAnswerListening(retryCount + 1), 700);
+        } else {
+            if (status) status.innerText = "聞き取れなかったのだ。ボタンで回答するか、もう一度挑戦してね。";
+            setAnswerButtonsVisible(true);
+            if (hint) hint.innerText = 'ボタンで番号を選択してね！';
+            playSound('sound/hint.mp3');
+        }
+    };
+
+    recognition.onresult = (event) => {
+        if (answerLocked) return;
+        gotResult = true;
+        if (isEchoWindow()) {
+            // エコーの可能性があるため無視する。ただし、聞き取りが止まったままにならないよう再開する
+            console.warn('エコーの可能性があるため認識結果を無視しました');
+            setTimeout(() => startAnswerListening(retryCount), 300);
+            return;
+        }
+        const results = event.results[0];
+        for (let i = 0; i < results.length; i++) {
+            const alt = results[i].transcript || '';
+            const altNorm = alt.replace(/\s+/g, '');
+            // check for 'もどる' command
+            if (/もどる|戻る/.test(altNorm)) {
+                goHome();
+                return;
+            }
+            const num = parseSpokenNumber(alt);
+            if (num !== null) {
+                document.getElementById("currentInput").innerText = String(num);
+                checkAnswer(num);
+                return;
+            }
+        }
+        retryOrFallback();
+    };
+
+    recognition.onerror = (e) => {
+        if (e.error === 'aborted') {
+            // 次の音声に切り替えるために意図的に止めた時に出るだけなので、正常な動作
+            console.log('[音声認識] 次に進むためマイクを停止しました(正常)');
+            return;
+        }
+        console.error('Recognition error', e);
+        gotResult = true;
+        if (currentAudio || answerLocked) return; // 既に次の場面に進んでいるので何もしない
+        const blocked = e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'denied';
+        if (retryCount < 2 && !blocked) {
+            setTimeout(() => startAnswerListening(retryCount + 1), 700);
+        } else {
+            setAnswerButtonsVisible(true);
+            if (hint) hint.innerText = 'ボタンで番号を選択してね！';
+            if (blocked) {
+                alertUser("マイクの許可が必要です。ブラウザの設定で許可するか、ボタンで答えてね。");
+            } else {
+                if (status) status.innerText = "聞き取れなかったのだ。ボタンで回答するか、もう一度挑戦してね。";
+                playSound('sound/hint.mp3'); // 画面を見ていない人にも、ボタンで答えられると伝える
+            }
+        }
+    };
+
+    recognition.onend = () => {
+        const wasActive = activeRecognition === recognition;
+        if (wasActive) activeRecognition = null;
+        // 結果もエラーも来ないまま終わった場合（iPhoneなどで起きる）は、聞き取れなかった扱いにする
+        // stopAllSounds() で意図的に止めた場合は activeRecognition が外れているので wasActive=false になる
+        if (wasActive && !gotResult) {
+            gotResult = true;
+            retryOrFallback();
+        }
+    };
+
+    // 直前の音声の余韻(エコー)が収まるのを少し待ってからマイクを起動する
+    setTimeout(() => {
+        // 待っている間に別の音声が始まった・回答済み・戻った場合は起動しない
+        if (isStale()) return;
+        try {
+            recognition.start();
+            activeRecognition = recognition;
+        } catch (e) {
+            console.warn('recognition start error', e);
+            setAnswerButtonsVisible(true);
+            if (hint) hint.innerText = 'ボタンで番号を選択してね！';
+        }
+    }, ECHO_GUARD_MS);
 }
 
 function startVoiceInput() {
@@ -470,37 +570,15 @@ function startVoiceInput() {
             goHome();
             return;
         }
-        document.getElementById("nameInput").value = t;
+        document.getElementById("nameInput").value = t.slice(0, NAME_MAX_LENGTH);
     };
     recognition.onerror = (e) => { console.error('Voice input error', e); };
-    recognition.start();
+    try { recognition.start(); } catch (e) { console.warn('Voice input start error', e); }
 }
 
 // ==========================================
-// 6. コア関数・ランキング
+// 6. 終了処理・ランキング
 // ==========================================
-
-function playSound(file, callback) {
-    stopAllSounds();
-    const audioEl = getSfxAudioEl();
-    audioEl.onended = null;
-    audioEl.pause();
-    audioEl.currentTime = 0;
-    audioEl.src = file;
-    currentAudio = audioEl;
-    audioEl.play().then(() => {
-        audioEl.onended = () => {
-            if (currentAudio === audioEl) currentAudio = null;
-            lastAudioEndedAt = Date.now();
-            if (callback) callback();
-        };
-    }).catch(e => {
-        console.error("再生エラー:", file, e);
-        if (currentAudio === audioEl) currentAudio = null;
-        lastAudioEndedAt = Date.now();
-        if (callback) callback();
-    });
-}
 
 function finishPractice() {
     document.getElementById("statusArea").innerText = "練習終了！お疲れ様なのだ！";
@@ -509,13 +587,27 @@ function finishPractice() {
     });
 }
 
+function onRankingScreen() {
+    const ranking = document.getElementById('rankingArea');
+    return !!ranking && !ranking.classList.contains('hidden');
+}
+
 function endGame() {
+    // 進行中の音声・マイク・待ち状態の次の問題をすべて止める
+    stopAllSounds(false);
+    gameMode = "";
+    answerLocked = true;
+    scoreSubmitted = false;
     setAnswerButtonsVisible(false);
+    setStatusLive(true);
     document.getElementById("gameArea").classList.add("hidden");
     document.getElementById("rankingArea").classList.remove("hidden");
     document.getElementById("finalScore").innerText = score;
     // 常にスコア送信エリアを表示（選手権モードでも保存できるように）
     document.getElementById("scoreSubmitArea").style.display = "block";
+    // 前回の送信で無効になったままの送信ボタンを戻す
+    const submitBtn = document.querySelector('#scoreSubmitArea button[onclick="submitScore()"]');
+    if (submitBtn) submitBtn.disabled = false;
     loadRanking();
     startRankingRealtime();
     // ボタンを押さなくても、ずんだもんが呼びかけてそのまま名前を聞き取る
@@ -526,6 +618,7 @@ function endGame() {
 function announceNamePromptAndListen() {
     // 「送信、と言うと送れるのだ！」と音声で案内してから、送信コマンドの聞き取りを始める
     function announceSubmitPromptThenListen() {
+        if (!onRankingScreen() || scoreSubmitted) return;
         const rankingStatus = document.getElementById('rankingStatus');
         if (rankingStatus) rankingStatus.innerText = '「送信」と言うとスコアを送れるのだ！';
 
@@ -547,7 +640,8 @@ function announceNamePromptAndListen() {
     }
 
     // 名前を聞き取った後、続けて「送信」と言うのを待つ
-    function listenForSubmitCommand() {
+    function listenForSubmitCommand(tries = 0) {
+        if (!onRankingScreen() || scoreSubmitted || tries > 4) return;
         const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (!SpeechRecognition) return;
 
@@ -567,10 +661,14 @@ function announceNamePromptAndListen() {
                 return;
             }
             // 「送信」でも「もどる」でもなければ、もう一度「送信」待ちに戻る
-            listenForSubmitCommand();
+            listenForSubmitCommand(tries + 1);
         };
         recognition.onerror = (e) => {
             console.warn('送信コマンドの音声認識エラー', e);
+            // 無言だったときは、数回までやり直す
+            if (e.error === 'no-speech') {
+                setTimeout(() => listenForSubmitCommand(tries + 1), 500);
+            }
         };
         recognition.onend = () => {
             if (activeRecognition === recognition) activeRecognition = null;
@@ -585,6 +683,7 @@ function announceNamePromptAndListen() {
     }
 
     function startListening() {
+        if (!onRankingScreen()) return; // 既にタイトルへ戻っていたら何もしない
         const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
         const nameInput = document.getElementById('nameInput');
         if (!SpeechRecognition || !nameInput) return; // 非対応環境ではボタンからの手入力のみ
@@ -600,7 +699,7 @@ function announceNamePromptAndListen() {
                 goHome();
                 return;
             }
-            nameInput.value = t;
+            nameInput.value = t.slice(0, NAME_MAX_LENGTH);
             // 名前を聞き取ったら、1秒待ってから「送信と言ってね」と音声案内し、聞き取りを開始する
             setTimeout(() => {
                 announceSubmitPromptThenListen();
@@ -621,28 +720,8 @@ function announceNamePromptAndListen() {
         }
     }
 
-    function tryPlay(src, onFail) {
-        stopAllSounds();
-        const audioEl = getSfxAudioEl();
-        audioEl.onended = null;
-        audioEl.pause();
-        audioEl.currentTime = 0;
-        audioEl.src = src;
-        currentAudio = audioEl;
-        audioEl.play().then(() => {
-            audioEl.onended = () => {
-                if (currentAudio === audioEl) currentAudio = null;
-                startListening();
-            };
-        }).catch(err => {
-            console.warn('名前プロンプト音声の再生に失敗:', src, err);
-            if (currentAudio === audioEl) currentAudio = null;
-            if (onFail) onFail();
-        });
-    }
-
     // 1. 録音済みの呼びかけ音声を試す → 2. 無ければ音声合成(TTS)で代用
-    tryPlay('sound/name_prompt.wav', () => {
+    playAudio('sound/name_prompt.wav', startListening, () => {
         try {
             const msg = new SpeechSynthesisUtterance('スコアを残すので、コートネームを言ってください。');
             msg.lang = 'ja-JP';
@@ -658,10 +737,12 @@ function announceNamePromptAndListen() {
 }
 
 async function submitScore() {
+    if (scoreSubmitted) return; // 音声とボタンの二重送信を防ぐ
     const status = document.getElementById("statusArea");
     const submitBtn = document.querySelector('#scoreSubmitArea button[onclick="submitScore()"]');
     try {
-        const name = document.getElementById("nameInput").value || "ななし";
+        const name = (document.getElementById("nameInput").value || "").trim().slice(0, NAME_MAX_LENGTH) || "ななし";
+        scoreSubmitted = true;
         if (status) status.innerText = "スコアを送信しています...";
         if (submitBtn) submitBtn.disabled = true;
         await db.collection("rankings").add({
@@ -675,7 +756,8 @@ async function submitScore() {
         announceScoreAndRank();
     } catch (err) {
         console.error('submitScore error', err);
-        if (status) status.innerText = `送信に失敗しました: ${err.message || err}`;
+        scoreSubmitted = false;
+        alertUser(`送信に失敗しました: ${err.message || err}`);
         if (submitBtn) submitBtn.disabled = false;
     }
 }
@@ -697,6 +779,21 @@ async function announceScoreAndRank() {
     }
 }
 
+// ランキングのHTMLを作る（名前は誰でも書き込めるので必ずエスケープする）
+function renderRanking(snapshot) {
+    let html = '<h3 style="text-align:center;">TOP 10</h3>';
+    let rank = 1;
+    snapshot.forEach(doc => {
+        const data = doc.data();
+        const name = escapeHtml(data.name || 'ななし');
+        const points = (data.score !== undefined && data.score !== null) ? escapeHtml(data.score) : '-';
+        const time = data.timestamp && data.timestamp.toDate ? escapeHtml(data.timestamp.toDate().toLocaleString()) : '';
+        html += `<div style="padding:8px 6px; border-bottom:1px solid #222; display:flex; justify-content:space-between; align-items:center;"><div><strong>${rank}. ${name}</strong><div style='font-size:0.9rem; color:#bbb;'>${time}</div></div><div style="font-size:1.2rem;">${points}点</div></div>`;
+        rank++;
+    });
+    return { html: html, count: rank - 1 };
+}
+
 async function loadRanking() {
     const statusEl = document.getElementById('rankingStatus');
     const listEl = document.getElementById('rankingList');
@@ -708,18 +805,9 @@ async function loadRanking() {
             if (statusEl) statusEl.innerText = 'ランキングはまだ記録がありません。';
             return;
         }
-        let html = '<h3 style="text-align:center;">TOP 10</h3>';
-        let rank = 1;
-        snapshot.forEach(doc => {
-            const data = doc.data();
-            const name = data.name || 'ななし';
-            const points = (data.score !== undefined && data.score !== null) ? data.score : '-';
-            const time = data.timestamp && data.timestamp.toDate ? data.timestamp.toDate().toLocaleString() : '';
-            html += `<div style="padding:8px 6px; border-bottom:1px solid #222; display:flex; justify-content:space-between; align-items:center;"><div><strong>${rank}. ${name}</strong><div style='font-size:0.9rem; color:#bbb;'>${time}</div></div><div style="font-size:1.2rem;">${points}点</div></div>`;
-            rank++;
-        });
-        if (listEl) listEl.innerHTML = html;
-        if (statusEl) statusEl.innerText = `読み込み完了: 上位 ${rank-1} 件を表示`; 
+        const r = renderRanking(snapshot);
+        if (listEl) listEl.innerHTML = r.html;
+        if (statusEl) statusEl.innerText = `読み込み完了: 上位 ${r.count} 件を表示`;
     } catch (err) {
         console.error('loadRanking error', err);
         if (statusEl) statusEl.innerText = `ランキングの取得に失敗しました: ${err.message || err}`;
@@ -742,18 +830,9 @@ function startRankingRealtime() {
                 if (listEl) listEl.innerHTML = '';
                 return;
             }
-            let html = '<h3 style="text-align:center;">TOP 10</h3>';
-            let rank = 1;
-            snapshot.forEach(doc => {
-                const data = doc.data();
-                const name = data.name || 'ななし';
-                const points = (data.score !== undefined && data.score !== null) ? data.score : '-';
-                const time = data.timestamp && data.timestamp.toDate ? data.timestamp.toDate().toLocaleString() : '';
-                html += `<div style="padding:8px 6px; border-bottom:1px solid #222; display:flex; justify-content:space-between; align-items:center;"><div><strong>${rank}. ${name}</strong><div style='font-size:0.9rem; color:#bbb;'>${time}</div></div><div style="font-size:1.2rem;">${points}点</div></div>`;
-                rank++;
-            });
-            if (listEl) listEl.innerHTML = html;
-            if (statusEl) statusEl.innerText = `リアルタイム更新: 上位 ${rank-1} 件`;
+            const r = renderRanking(snapshot);
+            if (listEl) listEl.innerHTML = r.html;
+            if (statusEl) statusEl.innerText = `リアルタイム更新: 上位 ${r.count} 件`;
         }, err => {
             console.error('onSnapshot error', err);
             if (statusEl) statusEl.innerText = `リアルタイム購読エラー: ${err.message || err}`;
@@ -792,42 +871,15 @@ function testFirestoreConnection() {
     });
 }
 
-// 読み込み完了時にコントロールをセットアップし、Firestore接続を確認
-window.addEventListener('load', () => {
-    setupGlobalControls();
-    testFirestoreConnection();
-});
-
 // ==========================================
 // トップでマイクを先に許可させるための処理
 // ==========================================
 // 指定した音声を再生し、失敗したら本当に次の手段へフォールバックする
-// （playSound()は内部でエラーを握りつぶしてしまうため、ここでは直接Audioを扱う）
 // onDone: 再生が最後まで終わった（または全フォールバックが尽きた）時に呼ばれる
 function playGreetingWithFallback(onDone) {
-    function tryPlay(src, onFail) {
-        stopAllSounds();
-        const audioEl = getSfxAudioEl();
-        audioEl.onended = null;
-        audioEl.pause();
-        audioEl.currentTime = 0;
-        audioEl.src = src;
-        currentAudio = audioEl;
-        audioEl.play().then(() => {
-            audioEl.onended = () => {
-                if (currentAudio === audioEl) currentAudio = null;
-                if (onDone) onDone();
-            };
-        }).catch(err => {
-            console.warn('挨拶音声の再生に失敗:', src, err);
-            if (currentAudio === audioEl) currentAudio = null;
-            if (onFail) onFail();
-        });
-    }
-
     // 1. wavを試す → 2. 失敗したらmp3を試す → 3. それも失敗したら音声合成(TTS)
-    tryPlay('sound/zundamon_greeting_goalball.wav', () => {
-        tryPlay('sound/zundamon_greeting_goalball.mp3', () => {
+    playAudio('sound/zundamon_greeting_goalball.wav', onDone, () => {
+        playAudio('sound/zundamon_greeting_goalball.mp3', onDone, () => {
             try {
                 const msg = new SpeechSynthesisUtterance('ゴールボールサーチゲームです。声で合図をすると遊べます。まずは「ゴールボール」と言ってみてください。');
                 msg.lang = 'ja-JP';
@@ -926,6 +978,8 @@ function listenForGreetingConfirmation() {
 }
 
 async function handlePreMicClick() {
+    if (preMicRunning) return; // 二重起動防止
+    preMicRunning = true;
     const btn = document.getElementById('preMicBtn');
     const status = document.getElementById('statusArea');
     if (btn) btn.disabled = true;
@@ -941,6 +995,7 @@ async function handlePreMicClick() {
 
     // マイク許可の結果と、挨拶音声の再生完了の両方を待ってから次に進む
     const [ok] = await Promise.all([micPromise, audioDonePromise]);
+    preMicRunning = false;
 
     if (ok) {
         // マイクが許可できていれば、実際に「ゴールボール」と言ってもらって確認する
@@ -951,14 +1006,16 @@ async function handlePreMicClick() {
     }
 }
 
-// 初期化：ボタンにリスナーを付け、既に許可済なら非表示にする
+// 読み込み完了時の初期化
 window.addEventListener('load', () => {
+    setupGlobalControls();
+    testFirestoreConnection();
+
     try {
         const pre = document.getElementById('preMicBtn');
         if (pre) {
-            // add touchstart to improve responsiveness on some iOS devices
-            try { pre.addEventListener('touchstart', () => { handlePreMicClick(); }); } catch(e) { /* ignore */ }
-            // only add click listener if there's no inline onclick to avoid double-calls
+            // touchstart は付けない：画面をスクロールしようと触っただけで起動してしまうため。
+            // ボタンの onclick（クリック）でスマホのタップにも対応できる。
             if (!pre.getAttribute('onclick')) {
                 pre.addEventListener('click', handlePreMicClick);
             }
