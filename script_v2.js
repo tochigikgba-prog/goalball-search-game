@@ -446,9 +446,14 @@ function checkAnswer(playerInput) {
 // ==========================================
 
 async function requestMicrophoneAccess() {
+    const status = document.getElementById('statusArea');
     const hint = document.getElementById('answerModeHint');
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         return true;
+    }
+
+    if (localStorage.getItem('micAllowed') !== '1' && status) {
+        status.innerText = 'マイクの許可画面が出たら「サイトへのアクセス時は許可」を選んでね。';
     }
 
     try {
