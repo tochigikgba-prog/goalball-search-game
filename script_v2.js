@@ -35,6 +35,7 @@ let titleListenToken = 0;     // タイトル画面でモード等を聞き取�
 let answerLocked = true;      // 回答受付中でないとき true
 let scoreSubmitted = false;   // スコアの二重送信を防ぐ
 let greetingStarted = false;  // 挨拶＋「ゴールボール」確認を開始したか
+let greetingAudioPlayed = false; // 挨拶音声が再生開始できたか
 
 // iOS Safariで新しい Audio オブジェクトを作り続けないよう1つを使い回す
 let sfxAudioEl = null;
@@ -546,25 +547,39 @@ function listenForGreetingConfirmation() {
     }
 }
 
-// 挨拶音声（「ゴールボール」と言ってみよう）を再生して確認につなぐ
+// 今の挨拶音声（sound/zundamon_greeting_goalball.mp3）をそのまま再生して確認につなぐ
+function playGreetingVoice(onComplete) {
+    const audioEl = getSfxAudioEl();
+    stopAllSounds(false);
+    const token = ++playToken;
+    audioEl.onended = null;
+    audioEl.pause();
+    audioEl.currentTime = 0;
+    audioEl.src = 'sound/zundamon_greeting_goalball.mp3';
+    currentAudio = audioEl;
+
+    audioEl.play().then(() => {
+        if (token !== playToken) return;
+        greetingAudioPlayed = true;
+        audioEl.onended = () => {
+            if (token !== playToken) return;
+            if (currentAudio === audioEl) currentAudio = null;
+            lastAudioEndedAt = Date.now();
+            if (onComplete) onComplete();
+        };
+    }).catch(err => {
+        if (token !== playToken) return;
+        console.warn('挨拶音声の再生に失敗:', err);
+        if (currentAudio === audioEl) currentAudio = null;
+        lastAudioEndedAt = Date.now();
+        if (onComplete) onComplete();
+    });
+}
+
 function startInitialGreetingAndMic() {
     if (greetingStarted || gameMode !== "") return;
     greetingStarted = true;
-
-    playAudio('sound/zundamon_greeting_goalball.mp3', listenForGreetingConfirmation, () => {
-        playAudio('sound/zundamon_greeting_goalball.wav', listenForGreetingConfirmation, () => {
-            try {
-                const msg = new SpeechSynthesisUtterance('ずんだもんなのだ。声で合図してくれたら遊べるのだ。まずはゴールボールと言ってみるのだ。');
-                msg.lang = 'ja-JP';
-                msg.onend = listenForGreetingConfirmation;
-                msg.onerror = listenForGreetingConfirmation;
-                window.speechSynthesis.cancel();
-                window.speechSynthesis.speak(msg);
-            } catch (e) {
-                listenForGreetingConfirmation();
-            }
-        });
-    });
+    playGreetingVoice(listenForGreetingConfirmation);
 }
 
 // タイトル画面で声からモード等を起動する
@@ -1275,14 +1290,14 @@ window.addEventListener('load', () => {
     setupGlobalControls();
     testFirestoreConnection();
 
-    // ページ開いた直後に挨拶音声＋音声聞き取りを試みる
+    // ページ開いた直後に挨拶音声＋「ゴールボール」確認を試みる
     startInitialGreetingAndMic();
-    startTitleListening(0, 300);
 
-    // ブラウザ側の自動再生制限で止まった場合でも、最初の画面タップ/キー操作で確実に動かす
+    // ブラウザ側の自動再生制限で止まった場合でも、最初の画面タップ/キー操作で挨拶音声から動かす
     const kickOffOnFirstAction = () => {
-        if (gameMode === "" && !greetingStarted && !currentAudio) {
-            startInitialGreetingAndMic();
+        if (gameMode === "" && !greetingAudioPlayed && !currentAudio) {
+            greetingStarted = true;
+            playGreetingVoice(listenForGreetingConfirmation);
         } else if (gameMode === "" && !activeRecognition && !currentAudio) {
             startTitleListening(0, 50);
         }
