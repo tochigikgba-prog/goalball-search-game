@@ -193,6 +193,8 @@ function stopAllSounds(announce = true) {
     if (!status) return;
     if (gameMode === "") {
         status.innerText = "音を止めたのだ。モードを選んでね。";
+    } else if (gameMode === "position") {
+        status.innerText = "音を止めたのだ。別の番号を押すか、「もどる」を選んでね。";
     } else {
         status.innerText = "音を止めたのだ。「もどる」か「終了してスコアを保存」を選んでね。";
     }
@@ -239,7 +241,9 @@ function goHome() {
     const game = document.getElementById("gameArea");
     const ranking = document.getElementById("rankingArea");
     if (game) game.classList.add("hidden");
+    const positionArea = document.getElementById("positionArea");
     if (ranking) ranking.classList.add("hidden");
+    if (positionArea) positionArea.classList.add("hidden");
     if (mode) mode.classList.remove("hidden");
     setAnswerButtonsVisible(false);
     setBackButtonVisible(false);
@@ -247,6 +251,32 @@ function goHome() {
     stopRankingRealtime();
     const status = document.getElementById("statusArea");
     if (status) status.innerText = "タイトルに戻ったのだ。モードを選んでね。";
+}
+
+// 「音の位置を確かめる」モード：本番と同じ音(quiz_X)を聞いたあと、答え(answer_X)を読み上げる
+function startPositionCheck() {
+    stopAllSounds(false);
+    gameMode = "position";
+    answerLocked = true; // 回答は受け付けない
+    document.getElementById("modeSelection").classList.add("hidden");
+    document.getElementById("positionArea").classList.remove("hidden");
+    setBackButtonVisible(true);
+    setStatusLive(false);
+    const status = document.getElementById("statusArea");
+    if (status) status.innerText = "確かめたい番号を押してね。";
+}
+
+function previewPosition(value) {
+    if (gameMode !== "position") return;
+    const id = fileIdFor(value);
+    const status = document.getElementById("statusArea");
+    if (status) status.innerText = `${value}番の音を再生中...（画面タップで停止）`;
+    playSound(`sound/quiz_${id}.mp3`, () => {
+        if (gameMode !== "position") return;
+        playSound(`sound/answer_${id}.mp3`, () => {
+            if (status && gameMode === "position") status.innerText = "確かめたい番号を押してね。";
+        });
+    });
 }
 
 function setBackButtonVisible(show) {

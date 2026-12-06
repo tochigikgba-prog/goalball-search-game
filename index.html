@@ -151,8 +151,30 @@
         
         <hr style="margin: 30px 0; border: 1px solid #444444;">
 
+        <button onclick="startPositionCheck()" style="background-color:#00796b;">音の位置を確かめる</button>
         <button onclick="startPractice()">練習モード（5問）</button>
         <button onclick="startChampionship()">選手権モード（無限）</button>
+    </div>
+
+    <!-- 音の位置を確かめるモード：番号ごとに、その位置から聞こえる音を何度でも聞ける -->
+    <div id="positionArea" class="hidden">
+        <h2 id="positionHeading" tabindex="-1">音の位置を確かめる</h2>
+        <p>番号を押すと、その位置から聞こえる音を再生して、番号を読み上げます。</p>
+        <div id="positionButtons" class="answer-buttons" role="group" aria-label="位置の番号">
+            <button onclick="previewPosition(0)">0</button>
+            <button onclick="previewPosition(1)">1</button>
+            <button onclick="previewPosition(2)">2</button>
+            <button onclick="previewPosition(3)">3</button>
+            <button onclick="previewPosition(4)">4</button>
+            <button onclick="previewPosition(4.5)" aria-label="4.5">4.5</button>
+            <button onclick="previewPosition(5)">5</button>
+            <button onclick="previewPosition(6)">6</button>
+            <button onclick="previewPosition(7)">7</button>
+            <button onclick="previewPosition(8)">8</button>
+            <button onclick="previewPosition(9)">9</button>
+        </div>
+        <button onclick="stopAllSounds()" class="btn-stop">音を止める</button>
+        <button onclick="goHome()" style="background-color:#9e9e9e;">もどる</button>
     </div>
 
     <div id="gameArea" class="hidden">
@@ -205,7 +227,8 @@
         var targets = [
             { area: 'modeSelection', heading: 'mainHeading' },
             { area: 'gameArea',      heading: 'gameHeading' },
-            { area: 'rankingArea',   heading: 'resultHeading' }
+            { area: 'rankingArea',   heading: 'resultHeading' },
+            { area: 'positionArea',  heading: 'positionHeading' }
         ];
 
         function isShown(el) {
