@@ -811,14 +811,15 @@ async function announceScoreAndRank() {
 
 // ランキングのHTMLを作る（名前は誰でも書き込めるので必ずエスケープする）
 function renderRanking(snapshot) {
-    let html = '<h3 style="text-align:center;">TOP 10</h3>';
+    let html = '<h3>TOP 10</h3>';
     let rank = 1;
     snapshot.forEach(doc => {
         const data = doc.data();
         const name = escapeHtml(data.name || 'ななし');
         const points = (data.score !== undefined && data.score !== null) ? escapeHtml(data.score) : '-';
         const time = data.timestamp && data.timestamp.toDate ? escapeHtml(data.timestamp.toDate().toLocaleString()) : '';
-        html += `<div style="padding:8px 6px; border-bottom:1px solid #222; display:flex; justify-content:space-between; align-items:center;"><div><strong>${rank}. ${name}</strong><div style='font-size:0.9rem; color:#bbb;'>${time}</div></div><div style="font-size:1.2rem;">${points}点</div></div>`;
+        // 見た目は style.css の .rank-row などで決まる
+        html += `<div class="rank-row"><div><div class="rank-name">${rank}位 ${name}</div><div class="rank-time">${time}</div></div><div class="rank-points">${points}点</div></div>`;
         rank++;
     });
     return { html: html, count: rank - 1 };

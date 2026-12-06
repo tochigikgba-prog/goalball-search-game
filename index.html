@@ -4,140 +4,20 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ゴールボールサーチゲーム</title>
+    <link rel="stylesheet" href="style.css">
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
-    <style>
-        body { 
-            font-family: sans-serif; 
-            text-align: center; 
-            background-color: #000; 
-            color: #fff;
-            padding: 10px;
-            margin: 0;
-            /* 画面全体のどこを触っても反応しやすくするための設定 */
-            min-height: 100vh;
-        }
-        h1 { font-size: 1.8rem; color: #ffffff; }
-        .hidden { display: none; }
-
-        /* 画面には見えないが、スクリーンリーダーには読まれる */
-        .sr-only {
-            position: absolute;
-            width: 1px;
-            height: 1px;
-            margin: -1px;
-            padding: 0;
-            overflow: hidden;
-            clip: rect(0, 0, 0, 0);
-            white-space: nowrap;
-            border: 0;
-        }
-
-        /* フォーカス移動した見出しに不要な枠を出さない */
-        h1:focus, h2:focus { outline: none; }
-
-        /* キーボード・スイッチ操作でどこにフォーカスがあるか分かるように */
-        button:focus-visible,
-        input:focus-visible,
-        a:focus-visible {
-            outline: 4px solid #ffd54f;
-            outline-offset: 3px;
-        }
-        
-        /* ボタンを大きく押しやすく（スマホ・インクルーシブ対応） */
-        button { 
-            display: block;
-            width: 90%; 
-            max-width: 400px;
-            min-height: 80px; 
-            margin: 20px auto; 
-            font-size: 1.5rem; 
-            font-weight: bold;
-            cursor: pointer;
-            border-radius: 15px; 
-            border: none; 
-            background-color: #333333; 
-            color: #ffffff;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.4);
-            transition: transform 0.1s;
-        }
-        button:active { transform: scale(0.98); background-color: #444444; }
-        
-        /* 停止ボタン用の赤色 */
-        .btn-stop { background-color: #b71c1c; }
-        
-        #statusArea { 
-            font-size: 1.4rem; 
-            margin: 20px; 
-            min-height: 2em; 
-            color: #ffffff; 
-            background: #111111;
-            padding: 15px;
-            border-radius: 10px;
-        }
-        #currentInput { font-size: 4rem; font-weight: bold; color: #ffd54f; margin: 10px; }
-        #rankingArea { 
-            background: #111111; 
-            padding: 20px; 
-            border-radius: 15px; 
-            max-width: 500px; 
-            margin: 20px auto; 
-        }
-        input#nameInput {
-            width: 80%;
-            padding: 15px;
-            font-size: 1.2rem;
-            margin-bottom: 10px;
-            border-radius: 8px;
-            border: 1px solid #444444;
-            background: #222222;
-            color: #ffffff;
-        }
-        .answer-buttons {
-            display: flex;
-            flex-wrap: wrap;
-            justify-content: center;
-            gap: 10px;
-            margin: 10px auto 20px;
-            max-width: 440px;
-        }
-        .answer-buttons button {
-            width: 30%;
-            min-width: 90px;
-            min-height: 60px;
-            font-size: 1.2rem;
-            background-color: #555555;
-        }
-        .answer-buttons.hidden {
-            display: none;
-        }
-        .btn-back {
-            display: none;
-            position: fixed;
-            top: 12px;
-            right: 12px;
-            background: #444444;
-            color: #ffffff;
-            border-radius: 6px;
-            padding: 6px 8px;
-            font-size: 0.9rem;
-            z-index: 999;
-            border: 1px solid #666666;
-            cursor: pointer;
-            width: auto;
-            min-height: auto;
-            margin: 0;
-            box-shadow: none;
-        }
-    </style>
 </head>
 <body>
 
     <main>
+    <!-- 「もどる」：ゲーム中だけ表示される（表示の切り替えは script_v2.js が行う） -->
+    <button id="backButton" class="btn btn-back" style="display:none" onclick="goHome()" aria-label="もどる">もどる</button>
+
     <h1 id="mainHeading" tabindex="-1">ゴールボールサーチゲーム</h1>
+
     <!-- マイク許可をユーザー操作で促すボタン（iPhone向け） -->
-    <button id="preMicBtn" type="button" onclick="handlePreMicClick()" style="background-color:#ffb300; color:#000; z-index:1000; pointer-events:auto;" aria-label="マイクを許可する">最初にマイクを許可しよう</button>
-    <button id="backButton" class="btn-back" style="display:none" onclick="goHome()" aria-label="もどる">もどる</button>
+    <button id="preMicBtn" type="button" class="btn btn-primary" onclick="handlePreMicClick()" aria-label="マイクを許可する">最初にマイクを許可しよう</button>
 
     <!-- ステータス表示：ゲーム中も見えるように、画面切り替えで隠れる領域の外に置く -->
     <div id="statusArea" role="status" aria-live="polite" aria-atomic="true">準備ができたらスタート</div>
@@ -145,36 +25,34 @@
     <div id="alertArea" class="sr-only" role="alert"></div>
 
     <div id="modeSelection">
-        
-        <button onclick="checkSound()">左右の音を確認する</button>
-        <button onclick="stopAllSounds()" class="btn-stop">音を止める</button>
-        
-        <hr style="margin: 30px 0; border: 1px solid #444444;">
+        <button class="btn btn-primary" onclick="startPractice()">練習モード（5問）</button>
+        <button class="btn btn-primary" onclick="startChampionship()">選手権モード（無限）</button>
 
-        <button onclick="startPositionCheck()" style="background-color:#00796b;">音の位置を確かめる</button>
-        <button onclick="startPractice()">練習モード（5問）</button>
-        <button onclick="startChampionship()">選手権モード（無限）</button>
+        <hr>
+
+        <button class="btn btn-teal" onclick="startPositionCheck()">音の位置を確かめる</button>
+        <button class="btn" onclick="checkSound()">左右の音を確認する</button>
+        <button class="btn btn-danger" onclick="stopAllSounds()">音を止める</button>
     </div>
 
     <!-- 音の位置を確かめるモード：番号ごとに、その位置から聞こえる音を何度でも聞ける -->
     <div id="positionArea" class="hidden">
         <h2 id="positionHeading" tabindex="-1">音の位置を確かめる</h2>
         <p>番号を押すと、その位置から聞こえる音を再生して、番号を読み上げます。</p>
-        <div id="positionButtons" class="answer-buttons" role="group" aria-label="位置の番号">
-            <button onclick="previewPosition(0)">0</button>
-            <button onclick="previewPosition(1)">1</button>
-            <button onclick="previewPosition(2)">2</button>
-            <button onclick="previewPosition(3)">3</button>
-            <button onclick="previewPosition(4)">4</button>
-            <button onclick="previewPosition(4.5)" aria-label="4.5">4.5</button>
-            <button onclick="previewPosition(5)">5</button>
-            <button onclick="previewPosition(6)">6</button>
-            <button onclick="previewPosition(7)">7</button>
-            <button onclick="previewPosition(8)">8</button>
-            <button onclick="previewPosition(9)">9</button>
+        <div id="positionButtons" class="keypad" role="group" aria-label="位置の番号">
+            <button class="btn" onclick="previewPosition(0)">0</button>
+            <button class="btn" onclick="previewPosition(1)">1</button>
+            <button class="btn" onclick="previewPosition(2)">2</button>
+            <button class="btn" onclick="previewPosition(3)">3</button>
+            <button class="btn" onclick="previewPosition(4)">4</button>
+            <button class="btn" onclick="previewPosition(4.5)" aria-label="4.5">4.5</button>
+            <button class="btn" onclick="previewPosition(5)">5</button>
+            <button class="btn" onclick="previewPosition(6)">6</button>
+            <button class="btn" onclick="previewPosition(7)">7</button>
+            <button class="btn" onclick="previewPosition(8)">8</button>
+            <button class="btn" onclick="previewPosition(9)">9</button>
         </div>
-        <button onclick="stopAllSounds()" class="btn-stop">音を止める</button>
-        <button onclick="goHome()" style="background-color:#9e9e9e;">もどる</button>
+        <button class="btn btn-danger" onclick="stopAllSounds()">音を止める</button>
     </div>
 
     <div id="gameArea" class="hidden">
@@ -182,40 +60,37 @@
         <!-- 出題音声に読み上げが重ならないよう、自動読み上げ(aria-live)は付けない -->
         <div id="currentInput">-</div>
         <p id="answerModeHint">※どこかを聞かれたらマイクに向かって番号を言ってね！</p>
-        <div id="answerButtons" class="answer-buttons hidden" role="group" aria-label="回答ボタン">
-            <button onclick="inputAnswer(0)">0</button>
-            <button onclick="inputAnswer(1)">1</button>
-            <button onclick="inputAnswer(2)">2</button>
-            <button onclick="inputAnswer(3)">3</button>
-            <button onclick="inputAnswer(4)">4</button>
-            <button onclick="inputAnswer(4.5)" aria-label="4.5">4.5</button>
-            <button onclick="inputAnswer(5)">5</button>
-            <button onclick="inputAnswer(6)">6</button>
-            <button onclick="inputAnswer(7)">7</button>
-            <button onclick="inputAnswer(8)">8</button>
-            <button onclick="inputAnswer(9)">9</button>
+        <div id="answerButtons" class="keypad hidden" role="group" aria-label="回答ボタン">
+            <button class="btn" onclick="inputAnswer(0)">0</button>
+            <button class="btn" onclick="inputAnswer(1)">1</button>
+            <button class="btn" onclick="inputAnswer(2)">2</button>
+            <button class="btn" onclick="inputAnswer(3)">3</button>
+            <button class="btn" onclick="inputAnswer(4)">4</button>
+            <button class="btn" onclick="inputAnswer(4.5)" aria-label="4.5">4.5</button>
+            <button class="btn" onclick="inputAnswer(5)">5</button>
+            <button class="btn" onclick="inputAnswer(6)">6</button>
+            <button class="btn" onclick="inputAnswer(7)">7</button>
+            <button class="btn" onclick="inputAnswer(8)">8</button>
+            <button class="btn" onclick="inputAnswer(9)">9</button>
         </div>
-        <button onclick="stopAllSounds()" class="btn-stop">ゲームを中断して止める</button>
-        <button onclick="endGame()" style="background-color:#2196F3;">終了してスコアを保存</button>
+        <button class="btn btn-danger" onclick="stopAllSounds()">ゲームを中断して止める</button>
+        <button class="btn btn-blue" onclick="endGame()">終了してスコアを保存</button>
     </div>
 
     <div id="rankingArea" class="hidden">
         <h2 id="resultHeading" tabindex="-1">結果発表</h2>
-        <p style="font-size: 2rem;">スコア: <span id="finalScore">0</span> 点</p>
-        
+        <p class="score-line">スコア: <span id="finalScore">0</span> 点</p>
+
         <div id="scoreSubmitArea" style="display:none;">
             <input type="text" id="nameInput" placeholder="お名前を入力" aria-label="お名前" maxlength="20">
-            <button onclick="startVoiceInput()" style="background-color: #ff9800;">声でお名前を入力</button>
-            <button onclick="submitScore()" style="background-color: #2196F3;">スコアを送信する</button>
+            <button class="btn" onclick="startVoiceInput()">声でお名前を入力</button>
+            <button class="btn btn-primary" onclick="submitScore()">スコアを送信する</button>
         </div>
 
-        <div id="rankingStatus" role="status" aria-live="polite" style="margin-bottom:10px; min-height:1.2em;">ランキングを読み込んでいません</div>
-        <div id="rankingList" style="text-align: left; margin: 20px 0;">
-        </div>
-        <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
-            <button onclick="loadRanking()" style="background-color:#4caf50;">ランキングを更新</button>
-            <button onclick="location.reload()" style="background-color: #9e9e9e;">タイトルに戻る</button>
-        </div>
+        <div id="rankingStatus" role="status" aria-live="polite">ランキングを読み込んでいません</div>
+        <div id="rankingList"></div>
+        <button class="btn" onclick="loadRanking()">ランキングを更新</button>
+        <button class="btn" onclick="location.reload()">タイトルに戻る</button>
     </div>
     </main>
 
@@ -253,11 +128,14 @@
     })();
     </script>
 
-    <footer style="margin-top:30px; padding:20px 0; color:#bbb; font-size:0.9rem; text-align:center;">
-        <div style="max-width:900px; margin:0 auto;">
-            <div>Thanks；<a href="https://goalball-kanagawa.org/" target="_blank" rel="noopener" style="color:#fff; text-decoration:underline;">　KGBA</a>　｜　<a href="https://sites.google.com/view/kgba-tochigi/" target="_blank" rel="noopener" style="color:#fff; text-decoration:underline;">MON☆Stars</a>　｜　<a href="https://voicevox.hiroshiba.jp/" target="_blank" rel="noopener" style="color:#fff; text-decoration:underline;">ずんだもん/VOICEVOX</a></div>
-            <div style="margin-top:6px;">(C) 2026 <a href="https://www.youtube.com/channel/UC1lDV46S2n6QBKSvT_GVJZw" target="_blank" rel="noopener" style="color:#fff; text-decoration:underline;">コドモガジェット</a> All Rights Reserved</div>
+    <footer>
+        <div>Thanks：</div>
+        <div class="credit-links">
+            <a href="https://goalball-kanagawa.org/" target="_blank" rel="noopener"><img id="kgbalogo" src="kgbalogo.png" alt="" onerror="this.remove()">KGBA</a>
+            <a href="https://sites.google.com/view/kgba-tochigi/" target="_blank" rel="noopener">MON☆Stars</a>
+            <a href="https://voicevox.hiroshiba.jp/" target="_blank" rel="noopener">ずんだもん/VOICEVOX</a>
         </div>
+        <div>(C) 2026 <a href="https://www.youtube.com/channel/UC1lDV46S2n6QBKSvT_GVJZw" target="_blank" rel="noopener">コドモガジェット</a> All Rights Reserved</div>
     </footer>
 </body>
 </html>
