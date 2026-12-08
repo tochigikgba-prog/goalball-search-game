@@ -46,6 +46,13 @@ function getSfxAudioEl() {
     return sfxAudioEl;
 }
 
+// 待ち時間の予約。「もどる」や「中断」(stopAllSounds)でまとめて取り消す
+let pendingTimers = [];
+let voiceFlowToken = 0;       // 結果画面の音声案内・聞き取りの世代番号
+function schedule(fn, ms) {
+    pendingTimers.push(setTimeout(fn, ms));
+}
+
 // 出題されるボールの位置
 const ballPositions = [0, 1, 2, 3, 4, 4.5, 5, 6, 7, 8, 9];
 
@@ -169,6 +176,10 @@ function stopAllSounds(announce = true) {
     positionListenToken++;
     howtoListenToken++;
     titleListenToken++;
+    voiceFlowToken++;
+    pendingTimers.forEach(clearTimeout);
+    pendingTimers = [];
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
     if (currentAudio) {
         currentAudio.pause();
         currentAudio.currentTime = 0;
@@ -424,7 +435,7 @@ function checkAnswer(playerInput) {
 
         playSound("sound/seikai.mp3", () => {
             if (gameMode === "practice") practiceCount++;
-            setTimeout(nextQuestion, 800);
+            schedule(nextQuestion, 800);
         });
     } else {
         if (navigator.vibrate) navigator.vibrate(500);
@@ -433,7 +444,7 @@ function checkAnswer(playerInput) {
             playSound(`sound/answer_${fileIdFor(currentCorrectAnswer)}.mp3`, () => {
                 if (gameMode === "practice") {
                     practiceCount++;
-                    setTimeout(nextQuestion, 1000);
+                    schedule(nextQuestion, 1000);
                 } else {
                     endGame();
                 }
@@ -801,16 +812,17 @@ async function startAnswerListening(retryCount = 0) {
         return currentAudio !== null || (Date.now() - lastAudioEndedAt) < ECHO_GUARD_MS;
     };
 
+    // 3回聞き取れなければヒントを1度だけ流し、その後も聞き取りを続ける
     const retryOrFallback = () => {
         if (gameMode === "" || answerLocked || currentAudio) return;
-        if (retryCount < 2) {
+        if (retryCount !== 2) {
             if (status) status.innerText = "聞き取れなかったのだ。もう一度試すのだ...";
-            setTimeout(() => startAnswerListening(retryCount + 1), 700);
+            schedule(() => startAnswerListening(retryCount + 1), 700);
         } else {
-            if (status) status.innerText = "聞き取れなかったのだ。ボタンで回答するか、もう一度挑戦してね。";
+            if (status) status.innerText = "聞き取れなかったのだ。ボタンか声で答えてね。";
             setAnswerButtonsVisible(true);
-            if (hint) hint.innerText = 'ボタンで番号を選択してね！';
-            playSound('sound/hint.mp3');
+            if (hint) hint.innerText = '音声かボタンで答えてね！';
+            playSound('sound/hint.mp3', () => startAnswerListening(retryCount + 1));
         }
     };
 
@@ -818,7 +830,7 @@ async function startAnswerListening(retryCount = 0) {
         if (answerLocked) return;
         gotResult = true;
         if (isEchoWindow()) {
-            setTimeout(() => startAnswerListening(retryCount), 300);
+            schedule(() => startAnswerListening(retryCount), 300);
             return;
         }
         const results = event.results[0];
@@ -844,18 +856,13 @@ async function startAnswerListening(retryCount = 0) {
         gotResult = true;
         if (currentAudio || answerLocked) return;
         const blocked = e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'denied';
-        if (retryCount < 2 && !blocked) {
-            setTimeout(() => startAnswerListening(retryCount + 1), 700);
-        } else {
+        if (blocked) {
             setAnswerButtonsVisible(true);
             if (hint) hint.innerText = 'ボタンで番号を選択してね！';
-            if (blocked) {
-                alertUser("マイクの許可が必要です。ブラウザの設定で許可するか、ボタンで答えてね。");
-            } else {
-                if (status) status.innerText = "聞き取れなかったのだ。ボタンで回答するか、もう一度挑戦してね。";
-                playSound('sound/hint.mp3');
-            }
+            alertUser("マイクの許可が必要です。ブラウザの設定で許可するか、ボタンで答えてね。");
+            return;
         }
+        retryOrFallback();
     };
 
     recognition.onend = () => {
@@ -990,23 +997,11 @@ async function startPositionListening(retryCount = 0, delayMs = ECHO_GUARD_MS) {
     }, delayMs);
 }
 
+// 「声でお名前を入力」ボタン：動いている音声と音声認識を止めてから聞き取る
 function startVoiceInput() {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) return;
-    const recognition = new SpeechRecognition();
-    recognition.lang = 'ja-JP';
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 3;
-    recognition.onresult = (event) => {
-        const t = event.results[0][0].transcript || '';
-        if (/もどる|戻る|もどって|戻って/.test(t.replace(/\s+/g,''))) {
-            goHome();
-            return;
-        }
-        document.getElementById("nameInput").value = t.slice(0, NAME_MAX_LENGTH);
-    };
-    recognition.onerror = (e) => { console.error('Voice input error', e); };
-    try { recognition.start(); } catch (e) { console.warn('Voice input start error', e); }
+    stopAllSounds(false);
+    const flow = voiceFlowToken;
+    schedule(() => listenForName(flow), 300);
 }
 
 // ==========================================
@@ -1014,9 +1009,18 @@ function startVoiceInput() {
 // ==========================================
 
 function finishPractice() {
-    document.getElementById("statusArea").innerText = "練習終了！お疲れ様なのだ！";
+    stopAllSounds(false);
+    answerLocked = true;
+    setAnswerButtonsVisible(false);
+    const result = `練習終了！5問中${practiceCorrect}問正解なのだ！`;
+    document.getElementById("statusArea").innerText = result;
     playSound("sound/training_otsukare.wav", () => {
-        setTimeout(() => { location.reload(); }, 4000);
+        if (window.speechSynthesis) {
+            const msg = new SpeechSynthesisUtterance(result);
+            msg.lang = 'ja-JP';
+            window.speechSynthesis.speak(msg);
+        }
+        schedule(() => { location.reload(); }, 6000);
     });
 }
 
@@ -1043,119 +1047,97 @@ function endGame() {
     announceNamePromptAndListen();
 }
 
-function announceNamePromptAndListen() {
-    function announceSubmitPromptThenListen() {
-        if (!onRankingScreen() || scoreSubmitted) return;
-        const rankingStatus = document.getElementById('rankingStatus');
-        if (rankingStatus) rankingStatus.innerText = '「送信」と言うとスコアを送れるのだ！';
+function isVoiceFlowActive(flow) {
+    return flow === voiceFlowToken && onRankingScreen() && !scoreSubmitted;
+}
 
-        if (typeof window.speechSynthesis === 'undefined') {
-            listenForSubmitCommand();
-            return;
-        }
-        try {
-            const msg = new SpeechSynthesisUtterance('送信、と言うと送信できます。');
-            msg.lang = 'ja-JP';
-            msg.onend = () => listenForSubmitCommand();
-            msg.onerror = () => listenForSubmitCommand();
-            window.speechSynthesis.cancel();
-            window.speechSynthesis.speak(msg);
-        } catch (e) {
-            console.warn('送信案内のTTSに失敗', e);
-            listenForSubmitCommand();
-        }
+// 1回分の聞き取り。結果は onText、無言やエラーは onMiss に渡す
+function listenOnce(flow, onText, onMiss) {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition || !isVoiceFlowActive(flow)) return;
+    const recognition = new SpeechRecognition();
+    recognition.lang = 'ja-JP';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 3;
+    let done = false;
+    const finish = (fn) => {
+        if (done) return;
+        done = true;
+        if (activeRecognition === recognition) activeRecognition = null;
+        if (isVoiceFlowActive(flow)) fn();
+    };
+    recognition.onresult = (event) => {
+        const t = event.results[0][0].transcript || '';
+        finish(() => {
+            if (/もどる|戻る|もどって|戻って/.test(t.replace(/\s+/g, ''))) goHome();
+            else onText(t);
+        });
+    };
+    recognition.onerror = (e) => {
+        console.warn('音声認識エラー', e);
+        const blocked = e.error === 'not-allowed' || e.error === 'service-not-allowed';
+        finish(blocked ? () => alertUser('マイクの許可が必要です。ボタンで操作してね。') : onMiss);
+    };
+    recognition.onend = () => finish(onMiss);
+    try {
+        recognition.start();
+        activeRecognition = recognition;
+    } catch (e) {
+        console.warn('音声認識開始エラー', e);
+        finish(onMiss);
     }
+}
 
-    function listenForSubmitCommand(tries = 0) {
-        if (!onRankingScreen() || scoreSubmitted || tries > 4) return;
-        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!SpeechRecognition) return;
-
-        const recognition = new SpeechRecognition();
-        recognition.lang = 'ja-JP';
-        recognition.interimResults = false;
-        recognition.maxAlternatives = 3;
-
-        recognition.onresult = (event) => {
-            const t = (event.results[0][0].transcript || '').replace(/\s+/g, '');
-            if (/もどる|戻る|もどって|戻って/.test(t)) {
-                goHome();
-                return;
-            }
-            if (/送信|そうしん/.test(t)) {
-                submitScore();
-                return;
-            }
-            listenForSubmitCommand(tries + 1);
-        };
-        recognition.onerror = (e) => {
-            console.warn('送信コマンドの音声認識エラー', e);
-            if (e.error === 'no-speech') {
-                setTimeout(() => listenForSubmitCommand(tries + 1), 500);
-            }
-        };
-        recognition.onend = () => {
-            if (activeRecognition === recognition) activeRecognition = null;
-        };
-
-        try {
-            recognition.start();
-            activeRecognition = recognition;
-        } catch (e) {
-            console.warn('送信コマンドの音声認識開始エラー', e);
-        }
-    }
-
-    function startListening() {
-        if (!onRankingScreen()) return;
-        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-        const nameInput = document.getElementById('nameInput');
-        if (!SpeechRecognition || !nameInput) return;
-
-        const recognition = new SpeechRecognition();
-        recognition.lang = 'ja-JP';
-        recognition.interimResults = false;
-        recognition.maxAlternatives = 3;
-
-        recognition.onresult = (event) => {
-            const t = event.results[0][0].transcript || '';
-            if (/もどる|戻る|もどって|戻って/.test(t.replace(/\s+/g, ''))) {
-                goHome();
-                return;
-            }
-            nameInput.value = t.slice(0, NAME_MAX_LENGTH);
-            setTimeout(() => {
-                announceSubmitPromptThenListen();
-            }, 1000);
-        };
-        recognition.onerror = (e) => {
-            console.warn('名前の音声認識エラー', e);
-        };
-        recognition.onend = () => {
-            if (activeRecognition === recognition) activeRecognition = null;
-        };
-
-        try {
-            recognition.start();
-            activeRecognition = recognition;
-        } catch (e) {
-            console.warn('名前の音声認識開始エラー', e);
-        }
-    }
-
-    playAudio('sound/name_prompt.wav', startListening, () => {
-        try {
-            const msg = new SpeechSynthesisUtterance('スコアを残すので、コートネームを言ってください。');
-            msg.lang = 'ja-JP';
-            msg.onend = startListening;
-            msg.onerror = startListening;
-            window.speechSynthesis.cancel();
-            window.speechSynthesis.speak(msg);
-        } catch (e) {
-            console.warn('名前プロンプトのTTSも失敗', e);
-            startListening();
-        }
+// 名前は3回まで聞き取り、だめなら「送信」の案内へ進む
+function listenForName(flow, tries = 0) {
+    if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) return;
+    listenOnce(flow, (t) => {
+        document.getElementById('nameInput').value = t.slice(0, NAME_MAX_LENGTH);
+        schedule(() => announceSubmitPrompt(flow), 1000);
+    }, () => {
+        if (tries < 2) schedule(() => listenForName(flow, tries + 1), 500);
+        else announceSubmitPrompt(flow);
     });
+}
+
+function speakThen(flow, text, next) {
+    const go = () => { if (isVoiceFlowActive(flow)) next(); };
+    try {
+        const msg = new SpeechSynthesisUtterance(text);
+        msg.lang = 'ja-JP';
+        msg.onend = go;
+        msg.onerror = go;
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(msg);
+    } catch (e) {
+        console.warn('読み上げに失敗', e);
+        go();
+    }
+}
+
+function announceSubmitPrompt(flow) {
+    if (!isVoiceFlowActive(flow)) return;
+    const rankingStatus = document.getElementById('rankingStatus');
+    if (rankingStatus) rankingStatus.innerText = '「送信」と言うとスコアを送れるのだ！';
+    speakThen(flow, '送信、と言うと送信できます。', () => listenForSubmitCommand(flow));
+}
+
+function listenForSubmitCommand(flow, tries = 0) {
+    if (tries > 4) return;
+    const again = () => schedule(() => listenForSubmitCommand(flow, tries + 1), 500);
+    listenOnce(flow, (t) => {
+        if (/送信|そうしん/.test(t)) submitScore();
+        else again();
+    }, again);
+}
+
+function announceNamePromptAndListen() {
+    let flow;
+    const start = () => { if (isVoiceFlowActive(flow)) listenForName(flow); };
+    playAudio('sound/name_prompt.wav', start, () => {
+        speakThen(flow, 'スコアを残すので、コートネームを言ってください。', start);
+    });
+    flow = voiceFlowToken; // playAudio 内の停止処理のあとの番号を使う
 }
 
 async function submitScore() {
@@ -1164,6 +1146,7 @@ async function submitScore() {
     const submitBtn = document.querySelector('#scoreSubmitArea button[onclick="submitScore()"]');
     try {
         const name = (document.getElementById("nameInput").value || "").trim().slice(0, NAME_MAX_LENGTH) || "ななし";
+        stopAllSounds(false);
         scoreSubmitted = true;
         if (status) status.innerText = "スコアを送信しています...";
         if (submitBtn) submitBtn.disabled = true;
