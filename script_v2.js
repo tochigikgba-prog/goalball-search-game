@@ -179,6 +179,7 @@ function startPractice() {
     score = 0;
     practiceCount = 0;
     practiceCorrect = 0;
+    document.getElementById("endGameButton").style.display = "none";
     document.getElementById("modeSelection").classList.add("hidden");
     document.getElementById("gameArea").classList.remove("hidden");
     setBackButtonVisible(true);
@@ -188,6 +189,7 @@ function startPractice() {
 function startChampionship() {
     gameMode = "championship";
     score = 0;
+    document.getElementById("endGameButton").style.display = "block";
     document.getElementById("modeSelection").classList.add("hidden");
     document.getElementById("gameArea").classList.remove("hidden");
     setBackButtonVisible(true);
