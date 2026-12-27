@@ -18,6 +18,7 @@
             min-height: 100vh;
         }
         h1 { font-size: 1.8rem; color: #ffffff; }
+        #modeTitle { margin: 0.25em 0; font-size: 1.4rem; color: #ffeb3b; }
         .hidden { display: none; }
         
         /* ボタンを大きく押しやすく（スマホ・インクルーシブ対応） */
@@ -112,6 +113,7 @@
 <body>
 
     <h1>ゴールボールサーチゲーム</h1>
+    <h2 id="modeTitle" class="hidden" aria-live="polite"></h2>
     <button id="backButton" class="btn-back" style="display:none" onclick="goHome()" aria-label="もどる">もどる</button>
 
     <div id="statusArea" role="status" aria-live="polite" aria-atomic="true" style="margin-bottom:12px;">準備ができたらスタート</div>

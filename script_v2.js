@@ -122,6 +122,7 @@ function goHome() {
     if (game) game.classList.add("hidden");
     if (ranking) ranking.classList.add("hidden");
     if (mode) mode.classList.remove("hidden");
+    document.getElementById("modeTitle").classList.add("hidden");
     setBackButtonVisible(false);
     setAnswerButtonsVisible(false);
     stopRankingRealtime();
@@ -133,6 +134,12 @@ function setBackButtonVisible(show) {
     const b = document.getElementById('backButton');
     if (!b) return;
     b.style.display = show ? 'inline-block' : 'none';
+}
+
+function setModeTitle(title) {
+    const titleEl = document.getElementById("modeTitle");
+    titleEl.textContent = title;
+    titleEl.classList.remove("hidden");
 }
 
 function setAnswerButtonsVisible(show) {
@@ -176,6 +183,7 @@ function checkSoundPosition() {
 
 function startPractice() {
     gameMode = "practice";
+    setModeTitle("練習モード");
     score = 0;
     practiceCount = 0;
     practiceCorrect = 0;
@@ -190,6 +198,7 @@ function startPractice() {
 
 function startChampionship() {
     gameMode = "championship";
+    setModeTitle("選手権モード");
     score = 0;
     setAnswerButtonsVisible(false);
     document.getElementById("practiceToChampionshipButton").style.display = "none";
