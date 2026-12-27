@@ -146,13 +146,14 @@
             <button onclick="inputAnswer(9)">9</button>
         </div>
         <button onclick="stopAllSounds()" class="btn-stop">音を止める</button>
+        <button id="practiceToChampionshipButton" onclick="startChampionship()" style="display:none;">練習を終了して選手権モードへ</button>
         <button id="endGameButton" onclick="endGame()" style="display:none; background-color:#2196F3;">終了してスコアを保存</button>
     </div>
 
     <div id="rankingArea" class="hidden">
         <h2>結果発表</h2>
         <button onclick="stopAllSounds()" class="btn-stop">音を止める</button>
-        <p style="font-size: 2rem;">スコア: <span id="finalScore">0</span> 点</p>
+        <p id="finalScoreSummary" style="font-size: 2rem;">スコア: <span id="finalScore">0</span> 点</p>
         
         <div id="scoreSubmitArea" style="display:none;">
             <input type="text" id="nameInput" placeholder="お名前を入力">

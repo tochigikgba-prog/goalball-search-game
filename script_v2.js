@@ -179,6 +179,8 @@ function startPractice() {
     score = 0;
     practiceCount = 0;
     practiceCorrect = 0;
+    setAnswerButtonsVisible(false);
+    document.getElementById("practiceToChampionshipButton").style.display = "block";
     document.getElementById("endGameButton").style.display = "none";
     document.getElementById("modeSelection").classList.add("hidden");
     document.getElementById("gameArea").classList.remove("hidden");
@@ -189,6 +191,8 @@ function startPractice() {
 function startChampionship() {
     gameMode = "championship";
     score = 0;
+    setAnswerButtonsVisible(false);
+    document.getElementById("practiceToChampionshipButton").style.display = "none";
     document.getElementById("endGameButton").style.display = "block";
     document.getElementById("modeSelection").classList.add("hidden");
     document.getElementById("gameArea").classList.remove("hidden");
@@ -228,8 +232,11 @@ function nextQuestion() {
 
 function checkAnswer(playerInput) {
     if (parseFloat(playerInput) === currentCorrectAnswer) {
-        if (gameMode === "practice") practiceCorrect++;
-        score++;
+        if (gameMode === "practice") {
+            practiceCorrect++;
+        } else {
+            score++;
+        }
         // 正解時のバイブレーション（スマホのみ）
         if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
         
@@ -301,6 +308,7 @@ function endGame() {
     document.getElementById("rankingArea").classList.remove("hidden");
     document.getElementById("finalScore").innerText = score;
     const canSubmitScore = gameMode === "championship";
+    document.getElementById("finalScoreSummary").style.display = canSubmitScore ? "block" : "none";
     document.getElementById("scoreSubmitArea").style.display = canSubmitScore ? "block" : "none";
     if (canSubmitScore) {
         loadRanking();
