@@ -1,0 +1,27 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ランキング: 誰でも読める。書き込みは「新規追加」だけで、中身の形も決まったものだけ。
+    match /rankings/{id} {
+      allow read: if true;
+
+      allow create: if request.resource.data.keys().hasOnly(['name', 'score', 'timestamp'])
+                    && request.resource.data.name is string
+                    && request.resource.data.name.size() > 0
+                    && request.resource.data.name.size() <= 20
+                    && request.resource.data.score is int
+                    && request.resource.data.score >= 0
+                    && request.resource.data.score <= 1000
+                    && request.resource.data.timestamp == request.time;
+
+      // 書き換え・削除は誰もできない（消したいときは Firebase コンソールから）
+      allow update, delete: if false;
+    }
+
+    // 上記以外は一切アクセス不可
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
