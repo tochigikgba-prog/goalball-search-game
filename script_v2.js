@@ -38,6 +38,9 @@ function getSfxAudioEl() {
 
 // 出題されるボールの位置
 const ballPositions = [0, 1, 2, 3, 4, 4.5, 5, 6, 7, 8, 9];
+const beginnerBallPositions = [0, 4.5, 9];
+const intermediateBallPositions = [0, 3, 4.5, 6, 9];
+let currentBallPositions = ballPositions;
 
 // 「どこ？」のファイルリスト（soundフォルダ）
 const whereSounds = [
@@ -116,6 +119,7 @@ function stopAllSounds() {
 function goHome() {
     stopAllSounds();
     gameMode = "";
+    hideModeNavigationButtons();
     const mode = document.getElementById("modeSelection");
     const game = document.getElementById("gameArea");
     const ranking = document.getElementById("rankingArea");
@@ -148,10 +152,39 @@ function setAnswerButtonsVisible(show) {
     buttons.classList.toggle('hidden', !show);
 }
 
+function setPracticeSoundButtonsVisible(show) {
+    const buttons = document.getElementById('practiceSoundButtons');
+    if (!buttons) return;
+    buttons.classList.toggle('hidden', !show);
+}
+
+function isFiveQuestionMode() {
+    return gameMode === "beginner" || gameMode === "intermediate";
+}
+
+function hideModeNavigationButtons() {
+    document.getElementById("modeNavigation").classList.add("hidden");
+}
+
+function showModeNavigationButtons(currentMode) {
+    const navigation = document.getElementById("modeNavigation");
+    navigation.querySelectorAll("[data-mode-target]").forEach(button => {
+        button.style.display = button.dataset.modeTarget === currentMode ? "none" : "block";
+    });
+    navigation.classList.remove("hidden");
+}
+
 function inputAnswer(value) {
     setAnswerButtonsVisible(false);
     document.getElementById('currentInput').innerText = String(value).includes('.') ? String(value) : String(value);
     checkAnswer(value);
+}
+
+function practiceSound(value) {
+    const fileId = fileIdFor(value);
+    document.getElementById("currentInput").innerText = String(value);
+    document.getElementById("statusArea").innerText = `${value}の音を再生します。`;
+    playSound(`sound/confirmation_${fileId}.wav`);
 }
 
 function checkSound() {
@@ -183,28 +216,65 @@ function checkSoundPosition() {
 
 function startPractice() {
     gameMode = "practice";
+    currentBallPositions = ballPositions;
     setModeTitle("練習モード");
     score = 0;
     practiceCount = 0;
     practiceCorrect = 0;
     setAnswerButtonsVisible(false);
-    document.getElementById("practiceToChampionshipButton").style.display = "block";
+    setPracticeSoundButtonsVisible(true);
+    showModeNavigationButtons("practice");
     document.getElementById("endGameButton").style.display = "none";
     document.getElementById("modeSelection").classList.add("hidden");
     document.getElementById("gameArea").classList.remove("hidden");
+    document.getElementById("rankingArea").classList.add("hidden");
+    document.getElementById("answerModeHint").innerText = "練習したい音を選ぶと、その確認音が流れます。何度でも選べます。";
+    document.getElementById("currentInput").innerText = "-";
+    document.getElementById("statusArea").innerText = "練習したい音を選んでください。";
+    setBackButtonVisible(true);
+    playSound("sound/confirmation_start.mp3");
+}
+
+function startBeginner() {
+    startDifficultyMode("beginner", "初級モード", beginnerBallPositions);
+}
+
+function startIntermediate() {
+    startDifficultyMode("intermediate", "中級モード", intermediateBallPositions);
+}
+
+function startDifficultyMode(mode, title, positions) {
+    gameMode = mode;
+    currentBallPositions = positions;
+    setModeTitle(title);
+    score = 0;
+    practiceCount = 0;
+    practiceCorrect = 0;
+    setAnswerButtonsVisible(false);
+    setPracticeSoundButtonsVisible(false);
+    showModeNavigationButtons(mode);
+    document.getElementById("endGameButton").style.display = "none";
+    document.getElementById("modeSelection").classList.add("hidden");
+    document.getElementById("gameArea").classList.remove("hidden");
+    document.getElementById("rankingArea").classList.add("hidden");
+    document.getElementById("answerModeHint").innerText = "音を聞いたら、数字ボタンで回答してください。";
     setBackButtonVisible(true);
     nextQuestion();
 }
 
 function startChampionship() {
     gameMode = "championship";
+    currentBallPositions = ballPositions;
     setModeTitle("選手権モード");
     score = 0;
     setAnswerButtonsVisible(false);
-    document.getElementById("practiceToChampionshipButton").style.display = "none";
+    setPracticeSoundButtonsVisible(false);
+    showModeNavigationButtons("championship");
     document.getElementById("endGameButton").style.display = "block";
     document.getElementById("modeSelection").classList.add("hidden");
     document.getElementById("gameArea").classList.remove("hidden");
+    document.getElementById("rankingArea").classList.add("hidden");
+    document.getElementById("answerModeHint").innerText = "音を聞いたら、数字ボタンで回答してください。";
     setBackButtonVisible(true);
     playSound("sound/start_pro.mp3", () => {
         nextQuestion();
@@ -216,15 +286,15 @@ function startChampionship() {
 // ==========================================
 
 function nextQuestion() {
-    if (gameMode === "practice" && practiceCount >= 5) {
-        finishPractice();
+    if (isFiveQuestionMode() && practiceCount >= 5) {
+        finishFiveQuestionMode();
         return;
     }
 
     stopAllSounds();
 
-    const randomIndex = Math.floor(Math.random() * ballPositions.length);
-    currentCorrectAnswer = ballPositions[randomIndex];
+    const randomIndex = Math.floor(Math.random() * currentBallPositions.length);
+    currentCorrectAnswer = currentBallPositions[randomIndex];
     
     document.getElementById("statusArea").innerText = "音を聞いて、数字ボタンで回答してください。";
     document.getElementById("currentInput").innerText = "-"; 
@@ -241,7 +311,7 @@ function nextQuestion() {
 
 function checkAnswer(playerInput) {
     if (parseFloat(playerInput) === currentCorrectAnswer) {
-        if (gameMode === "practice") {
+        if (isFiveQuestionMode()) {
             practiceCorrect++;
         } else {
             score++;
@@ -250,7 +320,7 @@ function checkAnswer(playerInput) {
         if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
         
         playSound("sound/seikai.mp3", () => {
-            if (gameMode === "practice") practiceCount++;
+            if (isFiveQuestionMode()) practiceCount++;
             setTimeout(nextQuestion, 800);
         });
     } else {
@@ -259,7 +329,7 @@ function checkAnswer(playerInput) {
 
         playSound("sound/no.mp3", () => {
             playSound(`sound/answer_${fileIdFor(currentCorrectAnswer)}.mp3`, () => {
-                if (gameMode === "practice") {
+                if (isFiveQuestionMode()) {
                     practiceCount++;
                     setTimeout(nextQuestion, 1000);
                 } else {
@@ -300,12 +370,17 @@ function playSound(file, callback) {
     });
 }
 
-function finishPractice() {
+function finishFiveQuestionMode() {
     const status = document.getElementById("statusArea");
-    if (status) status.innerText = `練習終了！${practiceCorrect}問正解なのだ。`;
+    const modeTitle = gameMode === "beginner" ? "初級モード" :
+        "中級モード";
+    if (status) status.innerText = `${modeTitle}終了！5問中${practiceCorrect}問正解なのだ。`;
+    document.getElementById("currentInput").innerText = `${practiceCorrect} / 5`;
     playSound(`sound/answer_${fileIdFor(practiceCorrect)}.mp3`, () => {
         playSound("sound/correct_is.mp3", () => {
-            setTimeout(() => { location.reload(); }, 4000);
+            if (status) {
+                status.innerText = `${modeTitle}終了！5問中${practiceCorrect}問正解なのだ。別のモードを選べます。`;
+            }
         });
     });
 }

@@ -66,6 +66,12 @@
             transition: transform 0.1s;
         }
         button:active { transform: scale(0.98); background-color: #444444; }
+        button, a, input { touch-action: manipulation; }
+        button:focus-visible, a:focus-visible, input:focus-visible {
+            outline: 3px solid #ffffff;
+            outline-offset: 3px;
+            box-shadow: 0 0 0 6px #000000;
+        }
         .btn-rules, .btn-mode { background-color: #ffd400; color: #111111; }
         .btn-audio-check { background-color: #111111; border: 2px solid #ffffff; }
         
@@ -141,7 +147,7 @@
 
     <h1>ゴールボールサーチゲーム</h1>
     <h2 id="modeTitle" class="hidden" aria-live="polite"></h2>
-    <button id="backButton" class="btn-back" style="display:none" onclick="goHome()" aria-label="もどる">もどる</button>
+    <button id="backButton" class="btn-back" style="display:none" onclick="goHome()" aria-label="ホームへ">ホームへ</button>
 
     <div id="statusArea" role="status" aria-live="polite" aria-atomic="true" style="margin-bottom:12px;">準備ができたらスタート</div>
 
@@ -154,14 +160,29 @@
         
         <hr style="margin: 30px 0; border: 1px solid #ccc;">
 
-        <button class="btn-mode" onclick="startPractice()">練習モード（5問）</button>
+        <button class="btn-mode" onclick="startPractice()">音を選んで練習</button>
+        <button class="btn-mode" onclick="startBeginner()">初級モード（5問）</button>
+        <button class="btn-mode" onclick="startIntermediate()">中級モード（5問）</button>
         <button class="btn-mode" onclick="startChampionship()">選手権モード（無限）</button>
     </div>
 
     <div id="gameArea" class="hidden">
         <div id="currentInput">-</div>
         <p id="answerModeHint">音を聞いたら、数字ボタンで回答してください。</p>
-        <div id="answerButtons" class="answer-buttons hidden" aria-label="回答ボタン">
+        <div id="practiceSoundButtons" class="answer-buttons hidden" role="group" aria-label="練習する音の選択">
+            <button onclick="practiceSound(0)">0</button>
+            <button onclick="practiceSound(1)">1</button>
+            <button onclick="practiceSound(2)">2</button>
+            <button onclick="practiceSound(3)">3</button>
+            <button onclick="practiceSound(4)">4</button>
+            <button onclick="practiceSound(4.5)">4.5</button>
+            <button onclick="practiceSound(5)">5</button>
+            <button onclick="practiceSound(6)">6</button>
+            <button onclick="practiceSound(7)">7</button>
+            <button onclick="practiceSound(8)">8</button>
+            <button onclick="practiceSound(9)">9</button>
+        </div>
+        <div id="answerButtons" class="answer-buttons hidden" role="group" aria-label="回答ボタン">
             <button onclick="inputAnswer(0)">0</button>
             <button onclick="inputAnswer(1)">1</button>
             <button onclick="inputAnswer(2)">2</button>
@@ -175,7 +196,12 @@
             <button onclick="inputAnswer(9)">9</button>
         </div>
         <button onclick="stopAllSounds()" class="btn-stop">音を止める</button>
-        <button id="practiceToChampionshipButton" onclick="startChampionship()" style="display:none;">練習を終了して選手権モードへ</button>
+        <nav id="modeNavigation" class="hidden" aria-label="モード切り替え">
+            <button data-mode-target="practice" onclick="startPractice()">音を選んで練習</button>
+            <button data-mode-target="beginner" onclick="startBeginner()">初級モード</button>
+            <button data-mode-target="intermediate" onclick="startIntermediate()">中級モード</button>
+            <button data-mode-target="championship" onclick="startChampionship()">選手権モード</button>
+        </nav>
         <button id="endGameButton" onclick="endGame()" style="display:none; background-color:#2196F3;">終了してスコアを保存</button>
     </div>
 
