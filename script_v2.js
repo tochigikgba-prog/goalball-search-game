@@ -305,6 +305,12 @@ function startChampionship() {
 
 function retryChampionship() {
     stopRankingRealtime();
+    const scoreSubmitArea = document.getElementById("scoreSubmitArea");
+    const nameInput = document.getElementById("nameInput");
+    const submitBtn = document.querySelector('#scoreSubmitArea button[onclick="submitScore()"]');
+    if (scoreSubmitArea) scoreSubmitArea.style.display = "none";
+    if (nameInput) nameInput.value = "";
+    if (submitBtn) submitBtn.disabled = false;
     startChampionship();
 }
 
@@ -421,6 +427,8 @@ function endGame() {
         canSubmitScore ? "block" : "none";
     document.getElementById("finalScoreSummary").style.display = canSubmitScore ? "block" : "none";
     document.getElementById("scoreSubmitArea").style.display = canSubmitScore ? "block" : "none";
+    const submitBtn = document.querySelector('#scoreSubmitArea button[onclick="submitScore()"]');
+    if (submitBtn) submitBtn.disabled = false;
     if (canSubmitScore) {
         loadRanking();
         startRankingRealtime();
