@@ -303,6 +303,11 @@ function startChampionship() {
     });
 }
 
+function retryChampionship() {
+    stopRankingRealtime();
+    startChampionship();
+}
+
 // ==========================================
 // 4. ゲーム進行ロジック
 // ==========================================
@@ -412,6 +417,8 @@ function endGame() {
     document.getElementById("rankingArea").classList.remove("hidden");
     document.getElementById("finalScore").innerText = score;
     const canSubmitScore = gameMode === "championship";
+    document.getElementById("retryChampionshipButton").style.display =
+        canSubmitScore ? "block" : "none";
     document.getElementById("finalScoreSummary").style.display = canSubmitScore ? "block" : "none";
     document.getElementById("scoreSubmitArea").style.display = canSubmitScore ? "block" : "none";
     if (canSubmitScore) {
