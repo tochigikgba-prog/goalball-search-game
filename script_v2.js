@@ -152,6 +152,20 @@ function setAnswerButtonsVisible(show) {
     buttons.classList.toggle('hidden', !show);
 }
 
+function renderAnswerButtons(positions) {
+    const buttons = document.getElementById('answerButtons');
+    if (!buttons) return;
+
+    buttons.replaceChildren();
+    positions.forEach(position => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = String(position);
+        button.onclick = () => inputAnswer(position);
+        buttons.appendChild(button);
+    });
+}
+
 function setPracticeSoundButtonsVisible(show) {
     const buttons = document.getElementById('practiceSoundButtons');
     if (!buttons) return;
@@ -236,16 +250,17 @@ function startPractice() {
 }
 
 function startBeginner() {
-    startDifficultyMode("beginner", "初級モード", beginnerBallPositions);
+    startDifficultyMode("beginner", "初級モード", beginnerBallPositions, "sound/first_mode.mp3");
 }
 
 function startIntermediate() {
-    startDifficultyMode("intermediate", "中級モード", intermediateBallPositions);
+    startDifficultyMode("intermediate", "中級モード", intermediateBallPositions, "sound/middle_mode.mp3");
 }
 
-function startDifficultyMode(mode, title, positions) {
+function startDifficultyMode(mode, title, positions, startSound) {
     gameMode = mode;
     currentBallPositions = positions;
+    renderAnswerButtons(positions);
     setModeTitle(title);
     score = 0;
     practiceCount = 0;
@@ -259,12 +274,19 @@ function startDifficultyMode(mode, title, positions) {
     document.getElementById("rankingArea").classList.add("hidden");
     document.getElementById("answerModeHint").innerText = "音を聞いたら、数字ボタンで回答してください。";
     setBackButtonVisible(true);
-    nextQuestion();
+    if (startSound) {
+        playSound(startSound, () => {
+            nextQuestion();
+        });
+    } else {
+        nextQuestion();
+    }
 }
 
 function startChampionship() {
     gameMode = "championship";
     currentBallPositions = ballPositions;
+    renderAnswerButtons(ballPositions);
     setModeTitle("選手権モード");
     score = 0;
     setAnswerButtonsVisible(false);
@@ -376,12 +398,10 @@ function finishFiveQuestionMode() {
         "中級モード";
     if (status) status.innerText = `${modeTitle}終了！5問中${practiceCorrect}問正解なのだ。`;
     document.getElementById("currentInput").innerText = `${practiceCorrect} / 5`;
-    playSound(`sound/answer_${fileIdFor(practiceCorrect)}.mp3`, () => {
-        playSound("sound/correct_is.mp3", () => {
-            if (status) {
-                status.innerText = `${modeTitle}終了！5問中${practiceCorrect}問正解なのだ。別のモードを選べます。`;
-            }
-        });
+    playSound("sound/modechange.mp3", () => {
+        if (status) {
+            status.innerText = `${modeTitle}終了！5問中${practiceCorrect}問正解なのだ。別のモードを選べます。`;
+        }
     });
 }
 
